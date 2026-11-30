@@ -2,19 +2,23 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, AgentStatus, On, TurnUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { clean, planRows, widthOf, wrap } from '../hooks/plan'
-import type { Step, StepStatus } from '../types'
+import { addSample, recentPace } from '../hooks/usage'
+import type { Sample, Step, StepStatus } from '../types'
 
 const WIDTH = 30
 const PLAN_TOOL = 'mcp__ragnos-hud__plan'
 const NOW = Date.parse('2026-11-30T12:00:00Z')
 const LIMITS = [
   { kind: 'five_hour', percentUsed: 46, resetsAt: '2026-11-30T14:10:00Z' },
-  { kind: 'seven_day', percentUsed: 58, resetsAt: '2026-12-03T16:00:00Z' },
+  { kind: 'seven_day', percentUsed: 50, resetsAt: '2026-12-03T16:00:00Z' },
 ]
 
 type World = {
   limits: typeof LIMITS
   percent?: number
+  window: number
+  model: string
+  agentCalls: number
   branch: string | null
   hasRepo: boolean
   agents: AgentStatus[]
@@ -26,14 +30,34 @@ type World = {
 
 // Los hooks de la prueba hacen de motor: nada más responde por debajo del plugin.
 async function start($: Engine, on: On, changes: Partial<World> = {}) {
-  const world: World = { limits: LIMITS, branch: null, hasRepo: false, agents: [], changed: 0, statusCalls: 0, ...changes }
+  const world: World = {
+    limits: LIMITS,
+    window: 200_000,
+    model: 'm',
+    agentCalls: 0,
+    branch: null,
+    hasRepo: false,
+    agents: [],
+    changed: 0,
+    statusCalls: 0,
+    ...changes,
+  }
   const clock = mock.clock(on, { now: NOW })
   on('command.register', () => ({ value: { command: 'ragnos' } }))
   on('tool.register', () => ({ value: { tool: PLAN_TOOL } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.usage', () => ({
-    value: { startedAt: NOW, context: { window: 200_000, percent: world.percent }, rateLimits: world.limits },
+    value: {
+      startedAt: NOW,
+      context: {
+        window: world.window,
+        percent: world.percent,
+        tokens: world.percent === undefined ? undefined : (world.percent * world.window) / 100,
+      },
+      rateLimits: world.limits,
+    },
   }))
+  on('session.model', () => ({ value: world.model }))
   on('vcs.detect', () =>
     world.hasRepo
       ? {
@@ -54,9 +78,10 @@ async function start($: Engine, on: On, changes: Partial<World> = {}) {
     const changes = Array.from({ length: world.changed }, (_, i) => ({ path: `f${i}`, state: 'modified' as const }))
     return { changes, unpublished: 0 }
   })
-  on('agent.list', () => ({
-    value: world.agents.map((status, i) => ({ id: `a${i}`, status }) as AgentInfo),
-  }))
+  on('agent.list', () => {
+    world.agentCalls++
+    return { value: world.agents.map((status, i) => ({ id: `a${i}`, status }) as AgentInfo) }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ reason: e.reason, sessionId: e.sessionId }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -339,18 +364,37 @@ test('el contexto muestra cuánto creció en el turno', async ($, on) => {
   // En el primer turno, el punto de partida es la primera lectura.
   await startTurn($)
   expect(has(await measure(10), '+')).toBe(false)
-  expect(has(await measure(13), ' 13% +3 ')).toBe(true)
+  expect(has(await measure(13), ' 13% +6k ')).toBe(true)
   await endTurn($)
-  expect(has(await draw($), ' 13% +3 ')).toBe(true)
+  expect(has(await draw($), ' 13% +6k ')).toBe(true)
 
   await startTurn($)
   expect(has(await draw($), '+')).toBe(false)
-  expect(has(await measure(60), ' 60% +47 ')).toBe(true)
+  expect(has(await measure(60), ' 60% +94k ')).toBe(true)
   // Si al compactar baja del punto de partida, cuenta desde ese valor más bajo.
   expect(has(await measure(8), '+')).toBe(false)
-  expect(has(await measure(10), ' 10% +2 ')).toBe(true)
+  expect(has(await measure(10), ' 10% +4k ')).toBe(true)
   expect(has(await measure(undefined), 'ctx')).toBe(false)
   expect(has(await measure(20), '+')).toBe(false)
+
+  // Con una ventana de 1M, el dato ocupa una columna más y las barras siguen alineadas.
+  world.window = 1_000_000
+  await measure(5)
+  await startTurn($)
+  expect(has(await measure(17), ' 17% +120k ')).toBe(true)
+  expect(has(await measure(5), '+')).toBe(false)
+})
+
+test('el contexto muestra un crecimiento menor que un punto', async ($, on) => {
+  const { clock, world } = await start($, on, { window: 1_000_000, percent: 10 })
+  await startTurn($)
+  world.percent = 10.8
+  await clock.advance(30_000)
+  expect(has(await draw($), ' 11% +8k ')).toBe(true)
+  world.percent = 10.03
+  await startTurn($)
+  await clock.advance(30_000)
+  expect(has(await draw($), '+')).toBe(false)
 })
 
 test('la caché muestra cuánto falta para que caduque', async ($, on) => {
@@ -502,6 +546,7 @@ test('si falta alto, el pie se recorta desde la caché hasta los agentes', async
       const rows = await draw($, height)
       expect(rows.length, `alto ${height}`).toBeLessThanOrEqual(height)
       expect(has(rows, '5h al 100%'), `alto ${height}`).toBe(true)
+      expect(has(rows, '7d al 100%'), `alto ${height}`).toBe(true)
       const visible = footer.map(text => has(rows, text))
       expect(visible, `alto ${height}`).toEqual([...visible].sort((a, b) => Number(b) - Number(a)))
     }
@@ -522,11 +567,11 @@ test('si falta alto, el pie se recorta desde la caché hasta los agentes', async
   for (let height = 12; height <= 40; height++) {
     expect(has(await draw($, height), 'ACTUAL'), `alto ${height}`).toBe(true)
   }
-  // Con las dos barras, la proyección y los cuatro datos del pie, la caché cabe desde 19 filas.
-  const short = await draw($, 18)
+  // Con las dos barras, las dos proyecciones y los cuatro datos del pie, la caché cabe desde 20 filas.
+  const short = await draw($, 19)
   expect(has(short, 'caché')).toBe(false)
   expect(short.at(-2)).toContain('rama  main')
-  expect(has(await draw($, 19), 'caché')).toBe(true)
+  expect(has(await draw($, 20), 'caché')).toBe(true)
 })
 
 test('con cualquier alto razonable cabe todo y el paso actual sigue visible', async ($, on) => {
@@ -589,4 +634,215 @@ test('planRows nunca supera el alto si hay sitio para el paso y los resúmenes',
       }
     }
   }
+})
+
+test('lo urgente se oculta después, sin cambiar el orden en pantalla', async ($, on) => {
+  on('turn.step', async function* (_, e) {
+    const usage = { ...usageOf(50, 50), ephemeral_1h_input_tokens: 50 }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage }
+  })
+  const { clock, world } = await start($, on, { percent: 42, hasRepo: true, branch: 'main', agents: ['running'] })
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 }));
+  await clock.settle()
+  // Marco, cabecera, límites y separador ocupan 8 filas: quedan las que se indiquen para el pie.
+  const footer = async (rows: number) => {
+    const drawn = await draw($, 8 + rows)
+    return ['agente', 'ctx', 'caché', 'rama'].filter(text => has(drawn, text))
+  }
+  expect(await footer(1)).toEqual(['agente'])
+  expect(await footer(3)).toEqual(['agente', 'ctx', 'rama'])
+
+  // Faltan 10 minutos de la hora.
+  await clock.advance(50 * 60_000)
+  expect(await footer(1)).toEqual(['caché'])
+  expect(await footer(2)).toEqual(['agente', 'caché'])
+
+  world.percent = 90
+  await clock.advance(30_000)
+  expect(await footer(1)).toEqual(['ctx'])
+  expect(await footer(2)).toEqual(['ctx', 'caché'])
+  const tall = await draw($)
+  const order = ['agente', 'ctx', 'caché', 'rama'].map(text => tall.findIndex(r => r.includes(text)))
+  expect(order).toEqual([...order].sort((a, b) => a - b))
+
+  // Si ya caducó, deja de tener prioridad.
+  await clock.advance(10 * 60_000)
+  expect(await footer(2)).toEqual(['agente', 'ctx'])
+})
+
+test('un límite ya reiniciado no muestra el porcentaje anterior', async ($, on) => {
+  const { clock, world } = await start($, on, {
+    limits: [
+      { kind: 'five_hour', percentUsed: 90, resetsAt: '2026-11-30T12:01:00Z' },
+      { kind: 'seven_day', percentUsed: 50, resetsAt: '2026-12-03T16:00:00Z' },
+    ],
+  })
+  expect(has(await draw($), '90%▼')).toBe(true)
+
+  await clock.advance(60_000)
+  let rows = await draw($)
+  expect(has(rows, '90%')).toBe(false)
+  expect(rows.some(r => r.includes('5h ░') && r.includes('-- '))).toBe(true)
+  expect(has(rows, '5h -- · 7d 3d03h')).toBe(true)
+  expect(has(rows, '50%▼')).toBe(true)
+
+  world.limits = [{ kind: 'five_hour', percentUsed: 2, resetsAt: '2026-11-30T17:00:00Z' }]
+  await clock.advance(30_000)
+  rows = await draw($)
+  expect(has(rows, ' 2%')).toBe(true)
+})
+
+test('la caché avisa si la sesión usa otro modelo', async ($, on) => {
+  on('turn.step', async function* (_, e) {
+    const usage = { ...usageOf(50, 50), ephemeral_1h_input_tokens: 50 }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage }
+  })
+  const { clock, world } = await start($, on)
+  const step = async () => {
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 }));
+    await clock.settle()
+  }
+  await step()
+  expect(has(await draw($), '% 60m ')).toBe(true)
+
+  world.model = 'otro'
+  await clock.advance(30_000)
+  expect(has(await draw($), '% mod.')).toBe(true)
+  // Si se vuelve al modelo anterior, su caché sigue sirviendo.
+  world.model = 'm'
+  await clock.advance(30_000)
+  expect(has(await draw($), '% 59m ')).toBe(true)
+
+  world.model = 'otro'
+  await step()
+  expect(has(await draw($), '% 60m ')).toBe(true)
+})
+
+test('los cambios hechos durante una consulta se cuentan al acabar, y también al interrumpir', async ($, on) => {
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use' as const, usage: null }
+  })
+  let finish = () => {}
+  const statusGate = new Promise<void>(resolve => (finish = resolve))
+  const { clock, world } = await start($, on, { hasRepo: true, branch: 'main', changed: 1, statusGate })
+  await startTurn($)
+  for (let index = 0; index < 3; index++) {
+    for await (const _ of $.turn.step({ turnId: 't1', index, model: 'm', messageCount: 1 }));
+  }
+  await clock.settle()
+  expect(world.statusCalls).toBe(1)
+
+  // Varias peticiones durante la consulta solo la repiten una vez.
+  finish()
+  await clock.settle()
+  expect(world.statusCalls).toBe(2)
+  expect(has(await draw($), 'rama  main ±1 ')).toBe(true)
+
+  world.changed = 4
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 't1', reason: 'aborted' })
+  await clock.settle()
+  expect(has(await draw($), 'rama  main ±4 ')).toBe(true)
+})
+
+test('los agentes en espera se consultan con menos frecuencia', async ($, on) => {
+  const { clock, world } = await start($, on, { agents: ['waiting'] })
+  const callsIn = async (ms: number) => {
+    const before = world.agentCalls
+    await clock.advance(ms)
+    return world.agentCalls - before
+  }
+  expect(await callsIn(8000)).toBe(0)
+  expect(await callsIn(2000)).toBe(1)
+
+  // Si uno vuelve a trabajar, se consultan otra vez cada 2 s.
+  world.agents = ['waiting', 'running']
+  expect(await callsIn(10_000)).toBe(1)
+  expect(await callsIn(4000)).toBe(2)
+})
+
+test('el panel solo se redibuja cada 500 ms si hay un paso en curso', async ($, on) => {
+  // Cada redibujado cambia `tick`.
+  let redraws = 0
+  on('state.set', (_, e, next) => {
+    if (e.key === 'tick') redraws++
+    return next(e)
+  })
+  const { clock } = await start($, on)
+  const redrawsIn = async (ms: number) => {
+    const before = redraws
+    await clock.advance(ms)
+    return redraws - before
+  }
+  expect(await redrawsIn(4000)).toBe(0)
+  await startTurn($)
+  expect(await redrawsIn(4000)).toBe(4)
+  await publish($, 'Meta', [['Uno', 'in_progress']])
+  expect(await redrawsIn(4000)).toBe(8)
+  await publish($, 'Meta', [['Uno', 'done']])
+  expect(await redrawsIn(4000)).toBe(4)
+  await endTurn($)
+  expect(await redrawsIn(4000)).toBe(0)
+})
+
+test('la proyección de 5 h usa el ritmo de la última hora', async ($, on) => {
+  on('turn.step', async function* (_, e) {
+    const usage = usageOf(50, 50)
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use' as const, usage }
+  })
+  const resetsAt = '2026-11-30T14:30:00Z'
+  const { clock, world } = await start($, on, { limits: [{ kind: 'five_hour', percentUsed: 20, resetsAt }] })
+  const respond = async (percentUsed: number) => {
+    world.limits = [{ kind: 'five_hour', percentUsed, resetsAt }]
+    for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 }));
+    await clock.settle()
+  }
+  await respond(20)
+  await clock.advance(30 * 60_000)
+  // 40 % en 3 h alcanzaría hasta el reinicio, pero consumió 20 puntos en media hora: quedan 60, o 1 h 30.
+  await respond(40)
+  expect(has(await draw($), '▲ 5h al 100% en ~1h30m')).toBe(true)
+
+  // Tras una hora sin consumo, el ritmo reciente es cero.
+  await clock.advance(60 * 60_000)
+  expect(has(await draw($), 'al 100%')).toBe(false)
+})
+
+test('la proyección de 7 días usa el ritmo medio y necesita un día de datos', async ($, on) => {
+  const { clock, world } = await start($, on)
+  const drawWith = async (percentUsed: number, resetsAt: string) => {
+    world.limits = [{ kind: 'seven_day', percentUsed, resetsAt }]
+    await clock.advance(30_000)
+    return draw($)
+  }
+  // Unas 92 h para el 58 %: el 42 % restante dura unas 66 h y faltan 76 h.
+  expect(has(await drawWith(58, '2026-12-03T16:00:00Z'), '▲ 7d al 100% en ~2d18h')).toBe(true)
+  expect(has(await drawWith(50, '2026-12-03T16:00:00Z'), 'al 100%')).toBe(false)
+  // Con 12 horas no basta.
+  expect(has(await drawWith(40, '2026-12-07T00:00:00Z'), 'al 100%')).toBe(false)
+})
+
+test('las lecturas del límite se acotan, se interpolan y empiezan de cero en otra ventana', () => {
+  const MIN = 60_000
+  const resetsAt = NOW + 4 * 60 * MIN
+  const limit = (percentUsed: number, reset = resetsAt) => ({
+    kind: 'five_hour',
+    percentUsed,
+    resetsAt: new Date(reset).toISOString(),
+  })
+  const pointsPerHour = (pace: number | null) => Math.round((pace ?? NaN) * 60 * MIN * 10) / 10
+  let list: Sample[] = []
+  for (let s = 0; s <= 2 * 3600; s += 5) list = addSample(list, { at: NOW + s * 1000, percent: s / 360, resetsAt })
+  expect(list.length).toBeLessThanOrEqual(63)
+  const now = NOW + 120 * MIN
+  expect(pointsPerHour(recentPace(list, limit(20), now))).toBe(10)
+
+  // 40 puntos tras una pausa de 4 h: a la última hora le toca una cuarta parte.
+  const paused = addSample([{ at: NOW - 240 * MIN, percent: 10, resetsAt }], { at: NOW, percent: 50, resetsAt })
+  expect(pointsPerHour(recentPace(paused, limit(50), NOW))).toBe(10)
+
+  // Sin media hora de lecturas o con las de otra ventana no hay ritmo reciente.
+  expect(recentPace([{ at: NOW, percent: 10, resetsAt }], limit(20), NOW + 29 * MIN)).toBe(null)
+  expect(recentPace(list, limit(20, resetsAt + 300 * MIN), now)).toBe(null)
+  expect(addSample(list, { at: now, percent: 30, resetsAt: resetsAt + 300 * MIN }).length).toBe(1)
+  expect(addSample(list, { at: now, percent: 1, resetsAt }).length).toBe(1)
 })

@@ -1,0 +1,56 @@
+import type { Limit, Sample } from '../types'
+
+const RECENT_MS = 60 * 60_000
+// Con menos tiempo de datos, la proyección variaría demasiado.
+export const MIN_PROJECTION_MS = 30 * 60_000
+const SAMPLE_GAP_MS = 60_000
+// Margen por si la hora de reinicio de una misma ventana varía un poco entre respuestas.
+const SAME_WINDOW_MS = 5 * 60_000
+
+export const resetOf = (l?: Limit) => (l?.resetsAt ? Date.parse(l.resetsAt) : NaN)
+
+const isSameWindow = (a: number, b: number) => Math.abs(a - b) < SAME_WINDOW_MS
+
+// Guarda más o menos una lectura por minuto de la última hora, y la anterior para poder interpolar.
+// Si empieza otra ventana, las lecturas anteriores ya no sirven.
+export function addSample(samples: Sample[], next: Sample): Sample[] {
+  const last = samples.at(-1)
+  if (!last || !isSameWindow(last.resetsAt, next.resetsAt) || next.percent < last.percent) return [next]
+  const previous = samples.at(-2)
+  const isTooClose = previous !== undefined && last.at - previous.at < SAMPLE_GAP_MS
+  const all = [...(isTooClose ? samples.slice(0, -1) : samples), next]
+  return all.filter((_, i) => i === all.length - 1 || all[i + 1]!.at > next.at - RECENT_MS)
+}
+
+// Entre dos lecturas se interpola: lo consumido en otra sesión durante una pausa larga no cuenta como reciente.
+function percentAt(samples: Sample[], at: number): number {
+  const i = samples.findIndex(s => s.at > at)
+  const after = samples[i]
+  const before = samples[i - 1]
+  if (!after) return samples.at(-1)?.percent ?? 0
+  if (!before) return after.percent
+  return before.percent + ((after.percent - before.percent) * (at - before.at)) / (after.at - before.at)
+}
+
+// Puntos por milisegundo en la última hora; null si hay menos de 30 minutos de lecturas de esta ventana.
+export function recentPace(samples: Sample[], l: Limit | undefined, now: number): number | null {
+  const first = samples[0]
+  if (!l || !first || !isSameWindow(first.resetsAt, resetOf(l))) return null
+  const start = Math.max(first.at, now - RECENT_MS)
+  if (now - start < MIN_PROJECTION_MS) return null
+  return Math.max(0, l.percentUsed - percentAt(samples, start)) / (now - start)
+}
+
+// Cuánto falta para agotar la ventana al ritmo indicado o, si es null, al ritmo medio desde que empezó.
+// Devuelve null si alcanza hasta el reinicio o aún no han pasado `minElapsedMs`.
+export function exhaustedIn(
+  l: Limit | undefined,
+  now: number,
+  { windowMs, minElapsedMs, pace }: { windowMs: number; minElapsedMs: number; pace: number | null },
+): number | null {
+  const left = resetOf(l) - now
+  const elapsed = windowMs - left
+  if (!l || !(left > 0) || elapsed < minElapsedMs || l.percentUsed <= 0 || l.percentUsed >= 100) return null
+  const ms = (100 - l.percentUsed) / (pace ?? l.percentUsed / elapsed)
+  return ms < left ? ms : null
+}

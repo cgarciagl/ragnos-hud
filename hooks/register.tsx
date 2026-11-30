@@ -1,21 +1,23 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentStatus, Color, EngineInterface, Register, Timer, TurnUsage, VcsWorkingCopy } from 'claude-code'
-import type { CacheLife, Limit, Plan, StepStatus, Turn } from '../types'
+import type { CacheLife, ContextUse, Limit, Plan, StepStatus, Turn } from '../types'
 import { addTask, clean, isFinished, padTo, planRows, replacePlan, updateTask, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
+import { addSample, exhaustedIn, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
 
 const PANE = 'ragnos-hud'
 const SIDEBAR_W = 30
 const INNER = SIDEBAR_W - 4
 const H5 = 5 * 3600_000
-const D7 = 7 * 24 * 3600_000
+const D1 = 24 * 3600_000
+const D7 = 7 * D1
 const REFRESH_MS = 30_000
 const BLINK_MS = 500
+const SECOND_MS = 1000
 const AGENTS_MS = 2000
+const WAITING_AGENTS_MS = 10_000
 const CACHE_5M = 5 * 60_000
 const CACHE_1H = 3600_000
-// Al empezar la ventana de 5 h, la proyección variaría demasiado.
-const MIN_PROJECTION_MS = 30 * 60_000
 // Filas que se reservan para el plan antes de mostrar las del pie.
 const MIN_PLAN_ROWS = 6
 
@@ -66,17 +68,21 @@ const PLAN_SPEC = {
 }
 const PLAN_PROMPT = `# Plan panel
 The user relies on a side panel to see what you are doing, what is done and what is left. It shows only the plan you publish with ${PLAN_TOOL}; nothing else you write updates it.
-- When a request takes two or more steps (several files, or a change and its check), even if it is small, publish the plan as your first action, before any other tool call: a goal and 2-8 concrete steps, in the user's language. If you need to investigate first, make that the first step and refine the plan afterwards. Skip it only for questions and single-action requests.
-- Keep the step you are working on in_progress. Call again as soon as a step starts or finishes, or the plan changes: one call can finish a step and start the next, alongside your other tool calls.
+- When a request takes two or more steps (several files, or a change and its check), even if it is small, publish the plan first, in the same response as your first other tool calls: a goal and 2-8 concrete steps, in the user's language. If you need to investigate first, make that the first step and refine the plan afterwards. Don't add a step for writing your reply. Skip the plan only for questions and single-action requests.
+- Keep the step you are working on in_progress. Update the plan when a step starts or finishes, or the plan changes, always in the same response as your next tool calls: one call can finish a step and start the next. Only the update that closes or clears the plan may go alone, if no other call is left to make.
 - Mark a step done only once it is really finished; one that failed or was skipped is not done. Before your final reply, update the plan to match what was and was not done.
-- When the user moves on to something else, publish the new plan, or send no steps if it needs none.
+- When the user moves on to something else, publish the new plan, or send no steps if an unfinished plan no longer applies. A finished one clears itself.
 - Only the main conversation publishes the plan, not subagents. Don't mention these updates in your replies.`
 
 const limits = atom({ plugin: 'ragnos-hud', key: 'limits' } as const, [], { shape: 'limits-1' })
 const plan = atom({ plugin: 'ragnos-hud', key: 'plan' } as const, null, { shape: 'plan-1' })
 const cacheHit = atom({ plugin: 'ragnos-hud', key: 'cacheHit' } as const, null, { shape: 'cacheHit-1' })
-const cacheLife = atom({ plugin: 'ragnos-hud', key: 'cacheLife' } as const, null, { shape: 'cacheLife-1' })
-const contextUsed = atom({ plugin: 'ragnos-hud', key: 'contextUsed' } as const, null, { shape: 'contextUsed-2' })
+const cacheLife = atom({ plugin: 'ragnos-hud', key: 'cacheLife' } as const, null, { shape: 'cacheLife-2' })
+// El modelo de la sesión, como lo muestra /model; null si no se pudo saber.
+const model = atom({ plugin: 'ragnos-hud', key: 'model' } as const, null, { shape: 'model-1' })
+// Lecturas del límite de 5 h en la última hora, para la proyección.
+const samples = atom({ plugin: 'ragnos-hud', key: 'samples' } as const, [], { shape: 'samples-1' })
+const contextUsed = atom({ plugin: 'ragnos-hud', key: 'contextUsed' } as const, null, { shape: 'contextUsed-3' })
 const branch = atom({ plugin: 'ragnos-hud', key: 'branch' } as const, null, { shape: 'branch-1' })
 // Archivos con cambios sin commit; null si no se pudo saber.
 const changes = atom({ plugin: 'ragnos-hud', key: 'changes' } as const, 0, { shape: 'changes-1' })
@@ -85,73 +91,112 @@ const agents = atom({ plugin: 'ragnos-hud', key: 'agents' } as const, 0)
 const busy = atom({ plugin: 'ragnos-hud', key: 'busy' } as const, false)
 const tick = atom({ plugin: 'ragnos-hud', key: 'tick' } as const, 0)
 
+// Temporizador que puede cambiar de ritmo. Con `null` se detiene.
+type Pulse = { timer?: Timer; ms: number | null }
+function setPulse($: EngineInterface, pulse: Pulse, ms: number | null, fn: () => void) {
+  if (pulse.ms === ms) return
+  pulse.timer?.cancel()
+  pulse.timer = ms === null ? undefined : $.clock.every(ms, fn)
+  pulse.ms = ms
+}
+
 let refreshTimer: Timer | undefined
-let blinkTimer: Timer | undefined
-let agentsTimer: Timer | undefined
+const redrawPulse: Pulse = { ms: null }
+const agentsPulse: Pulse = { ms: null }
 let isCheckingChanges = false
+// Consulta de cambios pedida mientras había otra en marcha.
+let queuedCheck: { copy: VcsWorkingCopy | null } | undefined
 // Entrada acumulada de las respuestas del turno en curso.
 let turnInput = { turnId: '', cached: 0, sent: 0 }
 
 const redraw = ($: EngineInterface) => void update($, tick, n => (n + 1) % 1_000_000)
 
-async function setContext($: EngineInterface, percent: number | undefined) {
-  await update($, contextUsed, last =>
-    percent === undefined ? null : { percent, base: Math.min(last?.base ?? percent, percent) },
+async function setContext($: EngineInterface, { percent, tokens }: { percent?: number; tokens?: number }) {
+  await update($, contextUsed, (last): ContextUse | null =>
+    percent === undefined || tokens === undefined
+      ? null
+      : { percent, tokens, base: Math.min(last?.base ?? tokens, tokens) },
   )
+}
+
+const currentModel = ($: EngineInterface) => $.session.model().catch(() => null)
+
+async function refreshModel($: EngineInterface) {
+  const name = await currentModel($)
+  await update($, model, () => name)
 }
 
 async function refreshUsage($: EngineInterface) {
   const { context, rateLimits } = await $.session.usage()
   await update($, limits, () => rateLimits)
-  await setContext($, context.percent)
+  await setContext($, context)
+  return rateLimits
+}
+
+// Solo tras una respuesta: es cuando los límites están al día.
+async function sampleUsage($: EngineInterface) {
+  const l5 = (await refreshUsage($)).find(l => l.kind === 'five_hour')
+  const at = await $.clock.now()
+  const resetsAt = resetOf(l5)
+  if (l5 && resetsAt > at) await update($, samples, list => addSample(list, { at, percent: l5.percentUsed, resetsAt }))
 }
 
 // Sin rama (detached HEAD) se muestra el commit. Fuera de un repositorio, o si falla, nada.
-async function refreshBranch($: EngineInterface) {
+async function refreshBranch($: EngineInterface, canQueue = false) {
   const copy = await $.vcs.detect({ path: '.' }).catch(() => null)
   const name = copy?.branch ?? (copy?.revision ? `@${copy.revision.slice(0, 7)}` : '')
   await update($, branch, () => clean(name) || null)
-  await refreshChanges($, copy)
+  await refreshChanges($, copy, canQueue)
 }
 
 // Se usa vcs.status y no vcs.diff, que en Windows cuenta como cambios los finales de línea CRLF.
-// En un repositorio grande puede tardar: no se lanza otra consulta hasta que acabe la anterior.
-async function refreshChanges($: EngineInterface, copy: VcsWorkingCopy | null) {
-  if (isCheckingChanges) return
+// En un repositorio grande puede tardar, así que nunca hay dos consultas a la vez. Si Claude pudo cambiar
+// algo mientras tanto (`canQueue`), se repite al acabar. El temporizador no la repite, para no consultar
+// sin parar.
+async function refreshChanges($: EngineInterface, copy: VcsWorkingCopy | null, canQueue: boolean) {
+  if (isCheckingChanges) {
+    if (canQueue) queuedCheck = { copy }
+    return
+  }
   isCheckingChanges = true
   const status = copy && (await $.vcs.status({ path: copy.root, vcs: copy.vcs }).catch(() => null))
-  isCheckingChanges = false
   await update($, changes, () => status?.changes?.length ?? null)
+  isCheckingChanges = false
+  const queued = queuedCheck
+  queuedCheck = undefined
+  if (queued) await refreshChanges($, queued.copy, false)
 }
 
-// Los subagentes en segundo plano pueden seguir tras el turno: se consultan hasta que no quede ninguno.
+// Los subagentes en segundo plano pueden seguir tras el turno: se consultan hasta que no quede ninguno,
+// y con menos frecuencia si todos están en espera.
 async function refreshAgents($: EngineInterface) {
   const all = await $.agent.list().catch(() => [])
-  const count = all.filter(a => ACTIVE_AGENT.includes(a.status)).length
-  await update($, agents, () => count)
-  if (count > 0) {
-    agentsTimer ??= $.clock.every(AGENTS_MS, () => void refreshAgents($))
-  } else {
-    agentsTimer?.cancel()
-    agentsTimer = undefined
-  }
+  const active = all.filter(a => ACTIVE_AGENT.includes(a.status))
+  await update($, agents, () => active.length)
+  const areWaiting = active.every(a => a.status === 'waiting')
+  const ms = active.length === 0 ? null : areWaiting ? WAITING_AGENTS_MS : AGENTS_MS
+  setPulse($, agentsPulse, ms, () => void refreshAgents($))
 }
 
 function refreshAll($: EngineInterface) {
   void refreshUsage($)
+  void refreshModel($)
   void refreshBranch($)
   void refreshAgents($)
 }
 
-// El panel solo se redibuja seguido durante un turno: por la duración y el paso en curso.
-async function syncBlink($: EngineInterface) {
+// Durante un turno, el panel se redibuja cada segundo por la duración, o más seguido si hay un paso
+// parpadeando.
+async function syncRedraw($: EngineInterface) {
   const isWorking = await read($, busy)
-  if (isWorking && !blinkTimer) {
-    blinkTimer = $.clock.every(BLINK_MS, () => redraw($))
-  } else if (!isWorking && blinkTimer) {
-    blinkTimer.cancel()
-    blinkTimer = undefined
-  }
+  const current = await read($, plan)
+  const isBlinking = current?.steps.some(s => s.status === 'in_progress')
+  setPulse($, redrawPulse, isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : null, () => redraw($))
+}
+
+async function changePlan($: EngineInterface, change: (current: Plan | null) => Plan | null) {
+  await update($, plan, change)
+  await syncRedraw($)
 }
 
 function inputOf(usage: TurnUsage) {
@@ -160,12 +205,12 @@ function inputOf(usage: TurnUsage) {
 }
 
 // Si escribió con las dos duraciones, cuenta la más corta. Si solo leyó, sigue la de la última escritura.
-async function renewCache($: EngineInterface, usage: TurnUsage, at: number) {
+async function renewCache($: EngineInterface, usage: TurnUsage, sent: { at: number; model: string | null }) {
   if (usage.cache_read_input_tokens + usage.cache_creation_input_tokens === 0) return
   const written = usage.ephemeral_5m_input_tokens ? CACHE_5M : usage.ephemeral_1h_input_tokens ? CACHE_1H : undefined
   await update($, cacheLife, (last): CacheLife | null => {
     const ttlMs = written ?? last?.ttlMs
-    return ttlMs === undefined ? null : { at, ttlMs }
+    return ttlMs === undefined ? null : { ...sent, ttlMs }
   })
 }
 
@@ -184,7 +229,7 @@ export const register: Register = on => {
     // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
     refreshTimer ??= $.clock.every(REFRESH_MS, () => {
       refreshAll($)
-      void syncBlink($)
+      void syncRedraw($)
       redraw($)
     })
     return next(e)
@@ -198,15 +243,14 @@ export const register: Register = on => {
       await update($, cacheLife, () => null)
       await update($, contextUsed, () => null)
       await update($, turn, () => null)
-      await update($, plan, () => null)
-      await syncBlink($)
+      await changePlan($, () => null)
     }
     return next(e)
   })
 
   on('session.measure', async ($, e, next) => {
     await update($, limits, () => e.rateLimits)
-    await setContext($, e.context.percent)
+    await setContext($, e.context)
     return next(e)
   })
 
@@ -238,27 +282,27 @@ export const register: Register = on => {
     }
     const startedAt = await $.clock.now()
     await update($, turn, (): Turn => ({ startedAt }))
-    await update($, contextUsed, last => last && { ...last, base: last.percent })
+    await update($, contextUsed, last => last && { ...last, base: last.tokens })
     await update($, busy, () => true)
-    await syncBlink($)
     // Un plan terminado se queda a la vista hasta el siguiente mensaje.
-    await update($, plan, current => (current && e.text && isFinished(current) ? null : current))
+    await changePlan($, current => (current && e.text && isFinished(current) ? null : current))
     return next(e)
   })
 
   // La caché y el contexto cambian con cada respuesta: así también se ven en un turno largo o interrumpido.
   on('turn.step', async function* ($, e, next) {
     // Las herramientas de la respuesta anterior pueden haber cambiado la rama o los archivos.
-    if (e.agentId === undefined) void refreshBranch($)
-    const sentAt = await $.clock.now()
+    if (e.agentId === undefined) void refreshBranch($, true)
+    const sent = { at: await $.clock.now(), model: await currentModel($) }
     const response = yield* next(e)
     if (e.agentId === undefined && response.usage) {
-      await renewCache($, response.usage, sentAt)
-      const { cached, sent } = inputOf(response.usage)
+      await update($, model, () => sent.model)
+      await renewCache($, response.usage, sent)
+      const input = inputOf(response.usage)
       const before = turnInput.turnId === e.turnId ? turnInput : { cached: 0, sent: 0 }
-      turnInput = { turnId: e.turnId, cached: before.cached + cached, sent: before.sent + sent }
+      turnInput = { turnId: e.turnId, cached: before.cached + input.cached, sent: before.sent + input.sent }
       await showCache($, turnInput)
-      void refreshUsage($)
+      void sampleUsage($)
     }
     return response
   })
@@ -272,7 +316,9 @@ export const register: Register = on => {
     const { durationMs } = e
     await update($, turn, (last): Turn => ({ startedAt: last?.startedAt ?? 0, durationMs }))
     await update($, busy, () => false)
-    await syncBlink($)
+    await syncRedraw($)
+    // Si se interrumpe una herramienta, no hay otra respuesta que actualice la rama y los cambios.
+    void refreshBranch($, true)
     if (e.usage) await showCache($, inputOf(e.usage))
     return next(e)
   })
@@ -282,14 +328,14 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return { deny: 'Only the main conversation publishes the plan.' }
     const { goal, steps } = e as { goal?: unknown; steps?: unknown }
     if (!Array.isArray(steps)) return { deny: '`steps` must be an array.' }
-    await update($, plan, current => replacePlan(current, 'hud', goal, steps))
+    await changePlan($, current => replacePlan(current, 'hud', goal, steps))
     return { result: 'Plan updated.' }
   })
 
   on('tool.call', { tool: 'TodoWrite' }, async ($, e, next) => {
     const ran = await next(e)
     if (ran.deny === undefined && !ran.isError && e.agentId === undefined) {
-      await update($, plan, current => replacePlan(current, 'todo', '', e.todos))
+      await changePlan($, current => replacePlan(current, 'todo', '', e.todos))
     }
     return ran
   })
@@ -299,7 +345,7 @@ export const register: Register = on => {
     const ran = await next(e)
     if (ran.deny === undefined && !ran.isError) {
       const task = ran.result?.task
-      await update($, plan, current => addTask(current, task?.id, task?.subject))
+      await changePlan($, current => addTask(current, task?.id, task?.subject))
     }
     return ran
   })
@@ -308,7 +354,7 @@ export const register: Register = on => {
     const ran = await next(e)
     if (ran.deny === undefined && !ran.isError && ran.result?.success) {
       const { taskId, subject, status } = e
-      await update($, plan, current => updateTask(current, { taskId, subject, status }))
+      await changePlan($, current => updateTask(current, { taskId, subject, status }))
     }
     return ran
   })
@@ -320,6 +366,8 @@ export const register: Register = on => {
     const hit = await read($, cacheHit)
     const context = await read($, contextUsed)
     const life = await read($, cacheLife)
+    const modelName = await read($, model)
+    const paceSamples = await read($, samples)
     const branchName = await read($, branch)
     const changeCount = await read($, changes)
     const agentCount = await read($, agents)
@@ -372,25 +420,35 @@ export const register: Register = on => {
     //  - Consumo por detrás del tiempo: el tramo entre el relleno y el marcador sale ▒ (margen libre).
     //  - Consumo por delante: lo que rebasa el marcador se pinta en ámbar/rojo (exceso).
     // El % lleva ▲ (adelantado) o ▼ (con margen) respecto al ritmo esperado.
+    // Si la ventana ya se reinició, el % es de la anterior: se muestra -- hasta que lleguen datos nuevos.
     const rateGauge = (label: string, l: Limit, windowMs: number) => {
+      const resets = resetOf(l)
+      const len = INNER - label.length - 1 - 6
+      const name = T(label + ' ', C.text, { bold: true })
+      if (resets <= now) return hot([name, T('░'.repeat(len), C.faint), T('-- '.padStart(6), C.label)])
       const p = Math.min(100, l.percentUsed)
-      const resets = l.resetsAt ? Date.parse(l.resetsAt) : NaN
       const elapsed = Number.isFinite(resets) ? Math.max(0, Math.min(1, 1 - (resets - now) / windowMs)) : NaN
       const pace = Number.isFinite(elapsed) ? (p / 100 > elapsed ? '▲' : p / 100 < elapsed ? '▼' : '=') : ' '
-      const len = INNER - label.length - 1 - 6
       const fill = Math.round((p / 100) * len)
       const mark = Number.isFinite(elapsed) ? Math.min(len - 1, Math.round(elapsed * len)) : -1
       const ahead = mark >= 0 && p / 100 > elapsed
       const over = p >= 85 ? C.bad : C.warn
-      const cells = []
-      for (let i = 0; i < len; i++) {
-        if (i === mark) cells.push(T('┃', C.text, { bold: true }))
-        else if (i < fill) cells.push(T('█', ahead && i > mark ? over : C.ok))
-        else if (mark >= 0 && i < mark) cells.push(T('▒', C.faint))
-        else cells.push(T('░', C.faint))
+      // Las celdas seguidas con el mismo aspecto van en un solo Text.
+      const runs: { cell: string; count: number; color: Color }[] = []
+      const add = (cell: string, color: Color) => {
+        const last = runs.at(-1)
+        if (last?.cell === cell && last.color === color) last.count++
+        else runs.push({ cell, count: 1, color })
       }
+      for (let i = 0; i < len; i++) {
+        if (i === mark) add('┃', C.text)
+        else if (i < fill) add('█', ahead && i > mark ? over : C.ok)
+        else if (i < mark) add('▒', C.faint)
+        else add('░', C.faint)
+      }
+      const cells = runs.map(({ cell, count, color }) => T(cell.repeat(count), color, { bold: cell === '┃' }))
       const pct = `${Math.round(p)}%${pace}`.padStart(6)
-      return hot([T(label + ' ', C.text, { bold: true }), ...cells, T(pct, ahead ? over : C.ok, { bold: true })])
+      return hot([name, ...cells, T(pct, ahead ? over : C.ok, { bold: true })])
     }
 
     const dur = (ms: number) => {
@@ -404,22 +462,18 @@ export const register: Register = on => {
       return s >= 3600 ? dur(ms) : s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`
     }
     const resetIn = (l?: Limit) => {
-      const r = l?.resetsAt ? Date.parse(l.resetsAt) : NaN
-      return Number.isFinite(r) ? dur(r - now) : '--'
-    }
-
-    // Cuánto falta para agotar la ventana al ritmo medio actual; null si alcanza hasta el reinicio.
-    const exhaustedIn = (l: Limit | undefined, windowMs: number) => {
-      const left = l?.resetsAt ? Date.parse(l.resetsAt) - now : NaN
-      const elapsed = windowMs - left
-      if (!l || !(left > 0) || elapsed < MIN_PROJECTION_MS || l.percentUsed <= 0 || l.percentUsed >= 100) return null
-      const ms = ((100 - l.percentUsed) * elapsed) / l.percentUsed
-      return ms < left ? ms : null
+      const left = resetOf(l) - now
+      return left > 0 ? dur(left) : '--'
     }
 
     const l5 = rateLimits.find(l => l.kind === 'five_hour')
     const l7 = rateLimits.find(l => l.kind === 'seven_day')
-    const exhausted = exhaustedIn(l5, H5)
+    // En 7 días se usa el ritmo medio: el de la última hora no cuenta las pausas ni las noches.
+    const pace5 = recentPace(paceSamples, l5, now)
+    const exhausted = [
+      { label: '5h', ms: exhaustedIn(l5, now, { windowMs: H5, minElapsedMs: MIN_PROJECTION_MS, pace: pace5 }) },
+      { label: '7d', ms: exhaustedIn(l7, now, { windowMs: D7, minElapsedMs: D1, pace: null }) },
+    ]
     const limitsHead = '┣━┫ LÍMITES ┣'
     const limitsSection = [
       <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.accent, { bold: true })}</Box>,
@@ -431,24 +485,31 @@ export const register: Register = on => {
             T(`5h ${resetIn(l5)} · 7d ${resetIn(l7)}`.padEnd(INNER - 2), C.label),
           ])
         : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint)),
-      ...(exhausted === null
-        ? []
-        : [hot(T(`▲ 5h al 100% en ~${dur(exhausted)}`.padEnd(INNER), C.warn, { bold: true }))]),
+      ...exhausted.flatMap(({ label, ms }) =>
+        ms === null ? [] : [hot(T(`▲ ${label} al 100% en ~${dur(ms)}`.padEnd(INNER), C.warn, { bold: true }))],
+      ),
     ]
 
-    // Dato a la derecha del % de una barra, de hasta 4 columnas.
+    // Dato a la derecha del % de una barra.
     type Extra = { text: string; color: Color }
-    const growth = context ? context.percent - context.base : 0
-    const contextExtra: Extra | null = growth > 0 ? { text: `+${growth}`, color: C.label } : null
+    const grownK = context ? Math.round((context.tokens - context.base) / 1000) : 0
+    const grown = grownK >= 1000 ? `${(grownK / 1000).toFixed(1)}M` : `${grownK}k`
+    const contextExtra: Extra | null = grownK > 0 ? { text: `+${grown}`, color: C.label } : null
+    // La caché solo sirve para el modelo que la creó: si se vuelve a él, la cuenta atrás reaparece.
+    const isOtherModel = !!life?.model && !!modelName && life.model !== modelName
+    const cacheLeftMs = life ? life.at + life.ttlMs - now : 0
+    const isCacheExpiring = !!life && !isOtherModel && cacheLeftMs > 0 && cacheLeftMs < life.ttlMs / 5
     const cacheExtra = ((): Extra | null => {
       if (!life) return null
-      const leftMs = life.at + life.ttlMs - now
-      if (leftMs <= 0) return { text: 'exp.', color: C.bad }
-      const text = leftMs < 60_000 ? '<1m' : `${Math.floor(leftMs / 60_000)}m`
-      return { text, color: leftMs < life.ttlMs / 5 ? C.warn : C.label }
+      if (cacheLeftMs <= 0) return { text: 'exp.', color: C.bad }
+      if (isOtherModel) return { text: 'mod.', color: C.bad }
+      const text = cacheLeftMs < 60_000 ? '<1m' : `${Math.floor(cacheLeftMs / 60_000)}m`
+      return { text, color: isCacheExpiring ? C.warn : C.label }
     })()
-    // Si una barra lleva un dato extra, las dos le dejan sitio para quedar alineadas.
-    const extraWidth = contextExtra || cacheExtra ? 5 : 0
+    // Si una barra lleva un dato extra, las dos le dejan sitio para quedar alineadas. El ancho mínimo evita
+    // que las barras cambien de tamaño a cada momento.
+    const extras = [contextExtra, cacheExtra].flatMap(extra => (extra ? [extra.text.length + 1] : []))
+    const extraWidth = extras.length ? Math.max(5, ...extras) : 0
     const meter = (label: string, percent: number, color: Color, extra: Extra | null) => {
       const pct = `${Math.round(percent)}%`.padStart(5)
       return edge([
@@ -478,14 +539,20 @@ export const register: Register = on => {
         T(padTo('', width - widthOf(text)), C.text),
       ])
     }
+    const agentsLine = agentCount > 0 ? agentsRow() : null
+    const contextLine = context ? contextRow(context) : null
+    const cacheLine = hit === null ? null : cacheRow(hit)
     const branchLine = branchName ? branchRow(branchName) : null
-    // De más a menos importante: si falta alto, se quitan desde el final.
-    const footerRows = [
-      ...(agentCount > 0 ? [agentsRow()] : []),
-      ...(context ? [contextRow(context)] : []),
-      ...(branchLine ? [branchLine] : []),
-      ...(hit === null ? [] : [cacheRow(hit)]),
-    ]
+    // De más a menos importante, con lo urgente primero: si falta alto, se quitan desde el final.
+    const byPriority = new Set([
+      context && context.percent >= 85 ? contextLine : null,
+      isCacheExpiring ? cacheLine : null,
+      agentsLine,
+      contextLine,
+      branchLine,
+      cacheLine,
+    ])
+    byPriority.delete(null)
 
     const stepLook = (status: StepStatus): { mark: string; markColor: Color; color: Color; bold: boolean } => {
       if (status === 'done') return { mark: MARK.done, markColor: C.ok, color: C.label, bold: false }
@@ -529,9 +596,9 @@ export const register: Register = on => {
     // Filas fijas: marco (2), cabecera (1) y límites. El pie usa lo que sobra tras reservar las del plan.
     const bodyRows = e.props.scroll.bodyRows
     const room = (bodyRows > 0 ? bodyRows : Infinity) - 3 - limitsSection.length
-    const kept = footerRows.slice(0, Math.max(0, room - 1 - (currentPlan ? MIN_PLAN_ROWS : 0)))
-    // La rama se dibuja al final, debajo de las barras, aunque la caché se oculte antes.
-    const shown = [...kept.filter(r => r !== branchLine), ...kept.filter(r => r === branchLine)]
+    const kept = [...byPriority].slice(0, Math.max(0, room - 1 - (currentPlan ? MIN_PLAN_ROWS : 0)))
+    // El orden en pantalla es fijo, aunque cambie la prioridad.
+    const shown = [agentsLine, contextLine, cacheLine, branchLine].filter(row => kept.includes(row))
     // La duración va en la cabecera del plan o, si no hay plan, en el separador del pie.
     const hasFooter = shown.length > 0 || (!currentPlan && time !== '')
     const footer = hasFooter ? [rule('', currentPlan ? '' : time), ...shown] : []
