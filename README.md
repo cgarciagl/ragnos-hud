@@ -4,7 +4,7 @@ Panel lateral para Claude Code, con estética cyberpunk y los colores del tema a
 
 - **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio.
 - **Plan:** el objetivo, el progreso y los pasos de la tarea actual. Solo aparece cuando hay un plan.
-- **Caché:** una barra con el % de la entrada del último turno que se leyó de la caché. Aparece al terminar el primer turno.
+- **Caché:** una barra con el % de la entrada del turno actual (o del último) que se leyó de la caché. Aparece con la primera respuesta de Claude y se actualiza con cada una.
 
 Los límites, el plan y la caché se obtienen de la propia sesión de Claude Code. El panel no lee tus logs.
 

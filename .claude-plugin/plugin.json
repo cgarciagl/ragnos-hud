@@ -1,1 +1,1 @@
-{ "name": "ragnos-hud", "version": "0.5.0", "description": "Ragnos HUD: panel lateral con los límites de uso y el plan en curso", "types": "./types/index.d.ts", "license": "MIT", "author": { "name": "Carlos García Trujillo" } }
+{ "name": "ragnos-hud", "version": "0.5.1", "description": "Ragnos HUD: panel lateral con los límites de uso y el plan en curso", "types": "./types/index.d.ts", "license": "MIT", "author": { "name": "Carlos García Trujillo" } }

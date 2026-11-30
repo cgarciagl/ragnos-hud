@@ -77,6 +77,14 @@ const endTurn = ($: Engine) =>
     },
   })
 
+const usageOf = (cached: number, written: number) => ({
+  model: 'm',
+  input_tokens: 0,
+  output_tokens: 1,
+  cache_read_input_tokens: cached,
+  cache_creation_input_tokens: written,
+})
+
 const has = (rows: string[], text: string) => rows.some(r => r.includes(text))
 
 test('sin plan se ven los límites y no aparece la sección PLAN', async ($, on) => {
@@ -116,6 +124,41 @@ test('el plan avanza, se pausa al acabar el turno y se va con el siguiente mensa
   expect(has(await draw($), ' 3/3')).toBe(true)
   await startTurn($)
   expect(has(await draw($), 'PLAN')).toBe(false)
+})
+
+test('la caché aparece y se acumula durante el turno, aunque se interrumpa', async ($, on) => {
+  let usage = usageOf(20, 80)
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use' as const, usage }
+  })
+  await start($, on)
+  const step = async (turnId: string, index: number, agentId?: string) => {
+    const stream = $.turn.step({ turnId, index, model: 'm', messageCount: 1, ...(agentId ? { agentId } : {}) })
+    for await (const _ of stream);
+  }
+  await startTurn($)
+  await step('t1', 0)
+  await publish($, 'Meta', [['Uno', 'in_progress']])
+  let rows = await draw($)
+  expect(has(rows, '[ PLAN ]')).toBe(true)
+  expect(has(rows, 'caché')).toBe(true)
+  expect(has(rows, ' 20%')).toBe(true)
+
+  // 20 + 100 leídos de 200 en el turno.
+  usage = usageOf(100, 0)
+  await step('t1', 1)
+  expect(has(await draw($), ' 60%')).toBe(true)
+
+  // Un subagente no cuenta, y un turno interrumpido sin `usage` conserva el dato.
+  usage = usageOf(0, 900)
+  await step('a-t1', 0, 'a1')
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 't1', reason: 'aborted' })
+  expect(has(await draw($), ' 60%')).toBe(true)
+
+  // El siguiente turno empieza a contar de cero.
+  usage = usageOf(90, 10)
+  await step('t2', 0)
+  expect(has(await draw($), ' 90%')).toBe(true)
 })
 
 test('una lista vacía y /clear quitan el plan; un subagente no lo cambia', async ($, on) => {

@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { Color, EngineInterface, Register, Timer } from 'claude-code'
+import type { Color, EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
 import { addTask, isFinished, padTo, planRows, replacePlan, updateTask, wrap } from './plan'
 import type { PlanRow } from './plan'
@@ -71,6 +71,8 @@ const tick = atom({ plugin: 'ragnos-hud', key: 'tick' } as const, 0)
 
 let refreshTimer: Timer | undefined
 let blinkTimer: Timer | undefined
+// Entrada acumulada de las respuestas del turno en curso.
+let turnInput = { turnId: '', cached: 0, sent: 0 }
 
 const redraw = ($: EngineInterface) => void update($, tick, n => (n + 1) % 1_000_000)
 
@@ -89,6 +91,15 @@ async function syncBlink($: EngineInterface) {
     blinkTimer.cancel()
     blinkTimer = undefined
   }
+}
+
+function inputOf(usage: TurnUsage) {
+  const cached = usage.cache_read_input_tokens
+  return { cached, sent: usage.input_tokens + cached + usage.cache_creation_input_tokens }
+}
+
+async function showCache($: EngineInterface, { cached, sent }: { cached: number; sent: number }) {
+  if (sent > 0) await update($, cacheHit, () => (cached / sent) * 100)
 }
 
 async function changePlan($: EngineInterface, change: (current: Plan | null) => Plan | null) {
@@ -147,15 +158,23 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // La caché se actualiza con cada respuesta: un turno largo o interrumpido también la muestra.
+  on('turn.step', async function* ($, e, next) {
+    const response = yield* next(e)
+    if (e.agentId === undefined && response.usage) {
+      const { cached, sent } = inputOf(response.usage)
+      const before = turnInput.turnId === e.turnId ? turnInput : { cached: 0, sent: 0 }
+      turnInput = { turnId: e.turnId, cached: before.cached + cached, sent: before.sent + sent }
+      await showCache($, turnInput)
+    }
+    return response
+  })
+
   on('turn.complete', async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
     await update($, busy, () => false)
     await syncBlink($)
-    if (e.usage) {
-      const { input_tokens, cache_read_input_tokens: cached, cache_creation_input_tokens: written } = e.usage
-      const sent = input_tokens + cached + written
-      if (sent > 0) await update($, cacheHit, () => (cached / sent) * 100)
-    }
+    if (e.usage) await showCache($, inputOf(e.usage))
     return next(e)
   })
 
