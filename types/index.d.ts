@@ -1,34 +1,22 @@
-export type Bucket = {
-  input: number
-  output: number
-  cacheRead: number
-  cacheWrite: number
-  requests: number
-  usd: number
-}
-
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 
-export type Stats = {
-  status: 'loading' | 'ready' | 'error'
-  error?: string
-  scannedAt: number
-  skipped: number
-  h5: Bucket
-  session: Bucket
-  sessionUsd?: number
-  limits: Limit[]
-  spark: number[]
-  lastAt: number
-  ttlMs: number
-  lastCtx: number
-  sessionFound: boolean
-  sessionSkipped?: boolean
-  hits: number[]
-}
+export type StepStatus = 'pending' | 'in_progress' | 'done'
+
+export type Step = { id: string; text: string; status: StepStatus }
+
+// De dónde salió el plan: la herramienta del HUD, TodoWrite o TaskCreate/TaskUpdate.
+export type PlanSource = 'hud' | 'todo' | 'tasks'
+
+export type Plan = { source: PlanSource; goal: string; steps: Step[] }
 
 declare module 'claude-code' {
   interface PluginState {
-    'ragnos-hud': { stats: Shaped<Stats>; tick: number }
+    'ragnos-hud': {
+      limits: Shaped<Limit[]>
+      plan: Shaped<Plan | null>
+      cacheHit: Shaped<number | null>
+      busy: boolean
+      tick: number
+    }
   }
 }

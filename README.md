@@ -1,13 +1,25 @@
 # Ragnos HUD
 
-Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra de un vistazo cómo vas con tus límites de uso.
+Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra cómo vas con tus límites de uso y en qué está trabajando Claude.
 
 - **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio.
-- **Ventana 5H:** peticiones, tokens, sparkline de actividad cada 15 min y un pulso animado.
-- **Sesión y caché:** peticiones, tokens, tiempo que la caché sigue caliente (5 m o 1 h), tokens leídos y escritos, y el % de aciertos de caché de toda la sesión.
-- **Aciertos:** si sobra alto en la terminal, un tanque animado con el % de aciertos promedio de las últimas peticiones de la sesión.
+- **Plan:** el objetivo, el progreso y los pasos de la tarea actual. Solo aparece cuando hay un plan.
+- **Caché:** una barra con el % de la entrada del último turno que se leyó de la caché. Aparece al terminar el primer turno.
 
-Las barras de límites vienen de la API y reflejan tu cuenta completa. Las cifras de ventana 5H, sesión y caché salen de los logs locales en `~/.claude/projects/`, así que solo cuentan el uso en ese equipo. Nada sale de tu equipo.
+Los límites, el plan y la caché se obtienen de la propia sesión de Claude Code. El panel no lee tus logs.
+
+## El plan
+
+| Símbolo | Significado |
+| --- | --- |
+| `✓` | Hecho |
+| `►` | En curso (parpadea mientras Claude trabaja) |
+| `‖` | Empezado, pero Claude no está trabajando |
+| `○` | Pendiente |
+
+- El plugin añade la herramienta `plan`, con la que Claude publica y actualiza los pasos, y una instrucción breve en el system prompt para que la use en tareas de varios pasos. La herramienta solo cambia el panel y no pide permiso.
+- Si la sesión usa `TodoWrite` o `TaskCreate`/`TaskUpdate`, el panel también muestra esas tareas, salvo que haya un plan sin terminar publicado con la herramienta `plan`.
+- Un plan sin terminar se conserva entre mensajes. Uno terminado sigue visible hasta tu siguiente mensaje, y `/clear` siempre lo quita.
 
 ## Instalación
 
@@ -51,9 +63,10 @@ La nueva versión se carga en la siguiente sesión, o al instante con `/reload-p
 
 El panel se abre solo al empezar una sesión en terminales anchas. Si no aparece, ábrelo con `/ragnos`.
 
-Si la terminal es baja, el panel pasa a **modo compacto** y muestra solo los límites y lo esencial de la caché. Si sobra alto, aparece el tanque de aciertos, que crece con el espacio disponible.
+Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (`✓ 6 hechos`, `○ 4 más`). Si hace falta más espacio, se recorta el objetivo y se oculta la caché.
 
 ## Limitaciones
 
-- Los logs de más de 4 MiB no se pueden leer y se omiten (el panel lo indica). Si el omitido es el de la sesión actual, las cifras de sesión y caché quedan en cero.
+- El plan muestra lo que informa Claude: el panel no comprueba que un paso esté bien hecho, y alguna actualización puede llegar tarde.
+- La instrucción y la herramienta ocupan algo de contexto en todas las sesiones, y cada actualización del plan es una llamada más.
 - Las barras de límites solo aparecen cuando Claude Code ya ha recibido esos datos de la API.
