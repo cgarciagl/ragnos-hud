@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { AgentStatus, Color, EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
-import type { Limit, Plan, StepStatus, Turn } from '../types'
-import { addTask, clean, isFinished, padTo, planRows, replacePlan, updateTask, wrap } from './plan'
+import type { AgentStatus, Color, EngineInterface, Register, Timer, TurnUsage, VcsWorkingCopy } from 'claude-code'
+import type { CacheLife, Limit, Plan, StepStatus, Turn } from '../types'
+import { addTask, clean, isFinished, padTo, planRows, replacePlan, updateTask, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
 
 const PANE = 'ragnos-hud'
@@ -12,6 +12,8 @@ const D7 = 7 * 24 * 3600_000
 const REFRESH_MS = 30_000
 const BLINK_MS = 500
 const AGENTS_MS = 2000
+const CACHE_5M = 5 * 60_000
+const CACHE_1H = 3600_000
 // Al empezar la ventana de 5 h, la proyección variaría demasiado.
 const MIN_PROJECTION_MS = 30 * 60_000
 // Filas que se reservan para el plan antes de mostrar las del pie.
@@ -73,8 +75,11 @@ The user relies on a side panel to see what you are doing, what is done and what
 const limits = atom({ plugin: 'ragnos-hud', key: 'limits' } as const, [], { shape: 'limits-1' })
 const plan = atom({ plugin: 'ragnos-hud', key: 'plan' } as const, null, { shape: 'plan-1' })
 const cacheHit = atom({ plugin: 'ragnos-hud', key: 'cacheHit' } as const, null, { shape: 'cacheHit-1' })
-const contextUsed = atom({ plugin: 'ragnos-hud', key: 'contextUsed' } as const, null, { shape: 'contextUsed-1' })
+const cacheLife = atom({ plugin: 'ragnos-hud', key: 'cacheLife' } as const, null, { shape: 'cacheLife-1' })
+const contextUsed = atom({ plugin: 'ragnos-hud', key: 'contextUsed' } as const, null, { shape: 'contextUsed-2' })
 const branch = atom({ plugin: 'ragnos-hud', key: 'branch' } as const, null, { shape: 'branch-1' })
+// Archivos con cambios sin commit; null si no se pudo saber.
+const changes = atom({ plugin: 'ragnos-hud', key: 'changes' } as const, 0, { shape: 'changes-1' })
 const turn = atom({ plugin: 'ragnos-hud', key: 'turn' } as const, null, { shape: 'turn-1' })
 const agents = atom({ plugin: 'ragnos-hud', key: 'agents' } as const, 0)
 const busy = atom({ plugin: 'ragnos-hud', key: 'busy' } as const, false)
@@ -83,15 +88,22 @@ const tick = atom({ plugin: 'ragnos-hud', key: 'tick' } as const, 0)
 let refreshTimer: Timer | undefined
 let blinkTimer: Timer | undefined
 let agentsTimer: Timer | undefined
+let isCheckingChanges = false
 // Entrada acumulada de las respuestas del turno en curso.
 let turnInput = { turnId: '', cached: 0, sent: 0 }
 
 const redraw = ($: EngineInterface) => void update($, tick, n => (n + 1) % 1_000_000)
 
+async function setContext($: EngineInterface, percent: number | undefined) {
+  await update($, contextUsed, last =>
+    percent === undefined ? null : { percent, base: Math.min(last?.base ?? percent, percent) },
+  )
+}
+
 async function refreshUsage($: EngineInterface) {
   const { context, rateLimits } = await $.session.usage()
   await update($, limits, () => rateLimits)
-  await update($, contextUsed, () => context.percent ?? null)
+  await setContext($, context.percent)
 }
 
 // Sin rama (detached HEAD) se muestra el commit. Fuera de un repositorio, o si falla, nada.
@@ -99,6 +111,17 @@ async function refreshBranch($: EngineInterface) {
   const copy = await $.vcs.detect({ path: '.' }).catch(() => null)
   const name = copy?.branch ?? (copy?.revision ? `@${copy.revision.slice(0, 7)}` : '')
   await update($, branch, () => clean(name) || null)
+  await refreshChanges($, copy)
+}
+
+// Se usa vcs.status y no vcs.diff, que en Windows cuenta como cambios los finales de línea CRLF.
+// En un repositorio grande puede tardar: no se lanza otra consulta hasta que acabe la anterior.
+async function refreshChanges($: EngineInterface, copy: VcsWorkingCopy | null) {
+  if (isCheckingChanges) return
+  isCheckingChanges = true
+  const status = copy && (await $.vcs.status({ path: copy.root, vcs: copy.vcs }).catch(() => null))
+  isCheckingChanges = false
+  await update($, changes, () => status?.changes?.length ?? null)
 }
 
 // Los subagentes en segundo plano pueden seguir tras el turno: se consultan hasta que no quede ninguno.
@@ -136,6 +159,16 @@ function inputOf(usage: TurnUsage) {
   return { cached, sent: usage.input_tokens + cached + usage.cache_creation_input_tokens }
 }
 
+// Si escribió con las dos duraciones, cuenta la más corta. Si solo leyó, sigue la de la última escritura.
+async function renewCache($: EngineInterface, usage: TurnUsage, at: number) {
+  if (usage.cache_read_input_tokens + usage.cache_creation_input_tokens === 0) return
+  const written = usage.ephemeral_5m_input_tokens ? CACHE_5M : usage.ephemeral_1h_input_tokens ? CACHE_1H : undefined
+  await update($, cacheLife, (last): CacheLife | null => {
+    const ttlMs = written ?? last?.ttlMs
+    return ttlMs === undefined ? null : { at, ttlMs }
+  })
+}
+
 async function showCache($: EngineInterface, { cached, sent }: { cached: number; sent: number }) {
   if (sent > 0) await update($, cacheHit, () => (cached / sent) * 100)
 }
@@ -162,6 +195,7 @@ export const register: Register = on => {
     if (e.reason === 'clear') {
       await update($, busy, () => false)
       await update($, cacheHit, () => null)
+      await update($, cacheLife, () => null)
       await update($, contextUsed, () => null)
       await update($, turn, () => null)
       await update($, plan, () => null)
@@ -172,8 +206,17 @@ export const register: Register = on => {
 
   on('session.measure', async ($, e, next) => {
     await update($, limits, () => e.rateLimits)
-    await update($, contextUsed, () => e.context.percent ?? null)
+    await setContext($, e.context.percent)
     return next(e)
+  })
+
+  // Al compactar, la caché de la conversación anterior deja de servir. `precompute` no la cambia.
+  on('session.compact', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && result.skip === undefined) {
+      await update($, cacheLife, () => null)
+    }
+    return result
   })
 
   on('command.run', { command: 'ragnos' }, async $ => {
@@ -195,6 +238,7 @@ export const register: Register = on => {
     }
     const startedAt = await $.clock.now()
     await update($, turn, (): Turn => ({ startedAt }))
+    await update($, contextUsed, last => last && { ...last, base: last.percent })
     await update($, busy, () => true)
     await syncBlink($)
     // Un plan terminado se queda a la vista hasta el siguiente mensaje.
@@ -204,10 +248,12 @@ export const register: Register = on => {
 
   // La caché y el contexto cambian con cada respuesta: así también se ven en un turno largo o interrumpido.
   on('turn.step', async function* ($, e, next) {
-    // Las herramientas de la respuesta anterior pueden haber cambiado de rama.
+    // Las herramientas de la respuesta anterior pueden haber cambiado la rama o los archivos.
     if (e.agentId === undefined) void refreshBranch($)
+    const sentAt = await $.clock.now()
     const response = yield* next(e)
     if (e.agentId === undefined && response.usage) {
+      await renewCache($, response.usage, sentAt)
       const { cached, sent } = inputOf(response.usage)
       const before = turnInput.turnId === e.turnId ? turnInput : { cached: 0, sent: 0 }
       turnInput = { turnId: e.turnId, cached: before.cached + cached, sent: before.sent + sent }
@@ -273,7 +319,9 @@ export const register: Register = on => {
     const currentPlan = await read($, plan)
     const hit = await read($, cacheHit)
     const context = await read($, contextUsed)
+    const life = await read($, cacheLife)
     const branchName = await read($, branch)
+    const changeCount = await read($, changes)
     const agentCount = await read($, agents)
     const lastTurn = await read($, turn)
     const isBusy = await read($, busy)
@@ -388,30 +436,55 @@ export const register: Register = on => {
         : [hot(T(`▲ 5h al 100% en ~${dur(exhausted)}`.padEnd(INNER), C.warn, { bold: true }))]),
     ]
 
-    const meter = (label: string, percent: number, color: Color) => {
+    // Dato a la derecha del % de una barra, de hasta 4 columnas.
+    type Extra = { text: string; color: Color }
+    const growth = context ? context.percent - context.base : 0
+    const contextExtra: Extra | null = growth > 0 ? { text: `+${growth}`, color: C.label } : null
+    const cacheExtra = ((): Extra | null => {
+      if (!life) return null
+      const leftMs = life.at + life.ttlMs - now
+      if (leftMs <= 0) return { text: 'exp.', color: C.bad }
+      const text = leftMs < 60_000 ? '<1m' : `${Math.floor(leftMs / 60_000)}m`
+      return { text, color: leftMs < life.ttlMs / 5 ? C.warn : C.label }
+    })()
+    // Si una barra lleva un dato extra, las dos le dejan sitio para quedar alineadas.
+    const extraWidth = contextExtra || cacheExtra ? 5 : 0
+    const meter = (label: string, percent: number, color: Color, extra: Extra | null) => {
       const pct = `${Math.round(percent)}%`.padStart(5)
       return edge([
         T(label, C.label),
-        ...bar(percent / 100, INNER - label.length - pct.length, color),
+        ...bar(percent / 100, INNER - label.length - pct.length - extraWidth, color),
         T(pct, color, { bold: true }),
+        T((extra ? ` ${extra.text}` : '').padEnd(extraWidth), extra?.color ?? C.label),
       ])
     }
+    const contextRow = ({ percent }: { percent: number }) =>
+      meter('ctx   ', percent, percent >= 85 ? C.bad : percent >= 70 ? C.warn : C.ok, contextExtra)
+    const cacheRow = (percent: number) =>
+      meter('caché ', percent, percent >= 80 ? C.ok : percent >= 50 ? C.warn : C.bad, cacheExtra)
     const agentsRow = () => {
       const text = agentCount === 1 ? '1 agente activo' : `${agentCount} agentes activos`
       return edge([T('► ', C.accent, { bold: true }), T(padTo(text, INNER - 2), C.text)])
     }
     const branchRow = (name: string) => {
       const label = 'rama  '
-      const width = INNER - label.length
-      return edge([T(label, C.label), T(padTo(wrap(name, width, 1).join(''), width), C.text)])
+      const count = changeCount === null ? ' ±?' : changeCount > 999 ? ' ±999+' : changeCount ? ` ±${changeCount}` : ''
+      const width = INNER - label.length - count.length
+      const text = wrap(name, width, 1).join('')
+      return edge([
+        T(label, C.label),
+        T(text, C.text),
+        T(count, changeCount === null ? C.label : C.warn),
+        T(padTo('', width - widthOf(text)), C.text),
+      ])
     }
     const branchLine = branchName ? branchRow(branchName) : null
     // De más a menos importante: si falta alto, se quitan desde el final.
     const footerRows = [
       ...(agentCount > 0 ? [agentsRow()] : []),
-      ...(context === null ? [] : [meter('ctx   ', context, context >= 85 ? C.bad : context >= 70 ? C.warn : C.ok)]),
+      ...(context ? [contextRow(context)] : []),
       ...(branchLine ? [branchLine] : []),
-      ...(hit === null ? [] : [meter('caché ', hit, hit >= 80 ? C.ok : hit >= 50 ? C.warn : C.bad)]),
+      ...(hit === null ? [] : [cacheRow(hit)]),
     ]
 
     const stepLook = (status: StepStatus): { mark: string; markColor: Color; color: Color; bold: boolean } => {

@@ -6,9 +6,9 @@ Panel lateral para Claude Code, con estética cyberpunk y los colores del tema a
 - **Plan:** el objetivo, el progreso y los pasos de la tarea actual. Solo aparece cuando hay un plan.
 - **Duración del turno:** cuánto lleva el turno actual o cuánto duró el último. Está en la cabecera del plan o, si no hay plan, en el separador de debajo de los límites.
 - **Agentes:** cuántos subagentes y compañeros de equipo siguen activos, incluidos los que esperan algo. Solo aparece si hay alguno.
-- **Contexto (`ctx`):** el % de la ventana de contexto en uso. Pasa a color de aviso al 70 % y de error al 85 %. Aparece con la primera respuesta de Claude y se actualiza con cada una.
-- **Caché:** una barra con el % de la entrada del turno actual (o del último) que se leyó de la caché. Aparece con la primera respuesta de Claude y se actualiza con cada una.
-- **Rama:** en el último renglón, la rama de git de la carpeta de la sesión, o el commit (`@23d63db`) si no hay ninguna activa. Se actualiza cada 30 segundos y cada vez que Claude consulta al modelo. Fuera de un repositorio no aparece.
+- **Contexto (`ctx`):** el % de la ventana de contexto en uso y cuántos puntos creció en el turno actual o en el último (`42% +6`). Si creció menos de un punto, normalmente no aparece el dato; si se compacta, se cuenta desde el valor más bajo. Pasa a color de aviso al 70 % y de error al 85 %. Aparece con la primera respuesta de Claude y se actualiza con cada una.
+- **Caché:** una barra con el % de la entrada del turno actual (o del último) que se leyó de la caché. Aparece con la primera respuesta de Claude y se actualiza con cada una. A la derecha, cuánto falta para que caduque (`48m`) o `exp.` si ya caducó: entonces, el siguiente mensaje probablemente tendrá que procesar otra vez todo el contexto. El tiempo se quita al compactar la conversación, hasta la siguiente respuesta.
+- **Rama:** en el último renglón, la rama de git de la carpeta de la sesión, o el commit (`@23d63db`) si no hay ninguna activa, y cuántos archivos tienen cambios sin commit (`main ±3`). Una carpeta nueva cuenta como un solo cambio, y un archivo renombrado, como dos. Sin número no hay cambios, y `±?` significa que no se pudo saber. Se actualiza cada 30 segundos y cada vez que Claude consulta al modelo. Fuera de un repositorio no aparece.
 
 Todos los datos se obtienen de Claude Code. El panel no lee tus logs.
 
@@ -73,5 +73,6 @@ Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (
 
 - El plan muestra lo que informa Claude: el panel no comprueba que un paso esté bien hecho, y alguna actualización puede llegar tarde.
 - La instrucción y la herramienta ocupan algo de contexto en todas las sesiones, y cada actualización del plan es una llamada más.
-- La rama usa una función experimental de Claude Code (`$.vcs`). Si cambia o falla, la rama deja de mostrarse.
+- La rama y los cambios sin commit usan una función experimental de Claude Code (`$.vcs`). Si cambia o falla, pueden dejar de mostrarse. En un repositorio muy grande, el número de cambios puede tardar en actualizarse.
+- La caducidad de la caché es una estimación: usa la duración que indica Claude Code (5 minutos o 1 hora) y cuenta desde que se envió la última petición. Si no indica la duración, no aparece el tiempo.
 - Las barras de límites solo aparecen cuando Claude Code ya ha recibido esos datos de la API.

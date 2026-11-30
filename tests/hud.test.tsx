@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { AgentInfo, AgentStatus, On } from 'claude-code'
+import type { AgentInfo, AgentStatus, On, TurnUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { clean, planRows, widthOf, wrap } from '../hooks/plan'
 import type { Step, StepStatus } from '../types'
@@ -18,11 +18,15 @@ type World = {
   branch: string | null
   hasRepo: boolean
   agents: AgentStatus[]
+  // null: no se puede saber.
+  changed: number | null
+  statusGate?: Promise<void>
+  statusCalls: number
 }
 
 // Los hooks de la prueba hacen de motor: nada más responde por debajo del plugin.
 async function start($: Engine, on: On, changes: Partial<World> = {}) {
-  const world: World = { limits: LIMITS, branch: null, hasRepo: false, agents: [], ...changes }
+  const world: World = { limits: LIMITS, branch: null, hasRepo: false, agents: [], changed: 0, statusCalls: 0, ...changes }
   const clock = mock.clock(on, { now: NOW })
   on('command.register', () => ({ value: { command: 'ragnos' } }))
   on('tool.register', () => ({ value: { tool: PLAN_TOOL } }))
@@ -43,6 +47,13 @@ async function start($: Engine, on: On, changes: Partial<World> = {}) {
         }
       : null,
   )
+  on('vcs.status', async () => {
+    world.statusCalls++
+    await world.statusGate
+    if (world.changed === null) return { unknown: 'sin permiso' }
+    const changes = Array.from({ length: world.changed }, (_, i) => ({ path: `f${i}`, state: 'modified' as const }))
+    return { changes, unpublished: 0 }
+  })
   on('agent.list', () => ({
     value: world.agents.map((status, i) => ({ id: `a${i}`, status }) as AgentInfo),
   }))
@@ -281,6 +292,130 @@ test('el contexto y la rama se ven y se actualizan con cada respuesta', async ($
   rows = await draw($)
   expect(has(rows, 'rama')).toBe(false)
   expect(has(rows, 'ctx')).toBe(false)
+})
+
+test('la rama muestra cuántos archivos tienen cambios sin commit', async ($, on) => {
+  const { clock, world } = await start($, on, { hasRepo: true, branch: 'main', changed: 3 })
+  expect(has(await draw($), 'rama  main ±3 ')).toBe(true)
+
+  world.changed = 0
+  await clock.advance(30_000)
+  expect(has(await draw($), '±')).toBe(false)
+
+  // Si no se puede saber, no debe parecer que no hay cambios.
+  world.changed = null
+  await clock.advance(30_000)
+  expect(has(await draw($), 'rama  main ±? ')).toBe(true)
+
+  world.changed = 1500
+  world.branch = 'feature/una-rama-con-un-nombre-larguísimo'
+  await clock.advance(30_000)
+  expect(has(await draw($), '… ±999+ ║')).toBe(true)
+})
+
+test('una consulta lenta de cambios no se lanza dos veces ni retrasa la rama', async ($, on) => {
+  let finish = () => {}
+  const statusGate = new Promise<void>(resolve => (finish = resolve))
+  const { clock, world } = await start($, on, { hasRepo: true, branch: 'main', changed: 1, statusGate })
+  world.branch = 'otra'
+  await clock.advance(60_000)
+  expect(world.statusCalls).toBe(1)
+  expect(has(await draw($), 'rama  otra ')).toBe(true)
+
+  finish()
+  await clock.settle()
+  expect(has(await draw($), 'rama  otra ±1 ')).toBe(true)
+  await clock.advance(30_000)
+  expect(world.statusCalls).toBe(2)
+})
+
+test('el contexto muestra cuánto creció en el turno', async ($, on) => {
+  const { clock, world } = await start($, on, {})
+  const measure = async (percent: number | undefined) => {
+    world.percent = percent
+    await clock.advance(30_000)
+    return draw($)
+  }
+  // En el primer turno, el punto de partida es la primera lectura.
+  await startTurn($)
+  expect(has(await measure(10), '+')).toBe(false)
+  expect(has(await measure(13), ' 13% +3 ')).toBe(true)
+  await endTurn($)
+  expect(has(await draw($), ' 13% +3 ')).toBe(true)
+
+  await startTurn($)
+  expect(has(await draw($), '+')).toBe(false)
+  expect(has(await measure(60), ' 60% +47 ')).toBe(true)
+  // Si al compactar baja del punto de partida, cuenta desde ese valor más bajo.
+  expect(has(await measure(8), '+')).toBe(false)
+  expect(has(await measure(10), ' 10% +2 ')).toBe(true)
+  expect(has(await measure(undefined), 'ctx')).toBe(false)
+  expect(has(await measure(20), '+')).toBe(false)
+})
+
+test('la caché muestra cuánto falta para que caduque', async ($, on) => {
+  let usage: ReturnType<typeof usageOf> & Partial<TurnUsage> = usageOf(50, 50)
+  let respond = async () => {}
+  on('turn.step', async function* (_, e) {
+    await respond()
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage }
+  })
+  on('session.compact', (_, e) => (e.instructions === 'no' ? { skip: 'no' } : { messages: e.messages }))
+  const { clock } = await start($, on)
+  const step = async (agentId?: string) => {
+    const stream = $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1, ...(agentId ? { agentId } : {}) })
+    for await (const _ of stream);
+    await clock.settle()
+  }
+  const cacheLine = async () => (await draw($)).find(r => r.includes('caché')) ?? ''
+  const wrote = (m5: number, h1: number) => ({
+    ...usageOf(50, m5 + h1),
+    ephemeral_5m_input_tokens: m5,
+    ephemeral_1h_input_tokens: h1,
+  })
+
+  // Sin saber la duración no hay cuenta atrás.
+  await step()
+  expect(await cacheLine()).toContain('% ║')
+
+  usage = wrote(0, 50)
+  await step()
+  expect(await cacheLine()).toContain('% 60m ')
+  await clock.advance(12 * 60_000)
+  expect(await cacheLine()).toContain('% 48m ')
+
+  // Un subagente no la renueva. Una respuesta que solo lee, sí, y conserva la duración.
+  await step('a1')
+  expect(await cacheLine()).toContain('% 48m ')
+  usage = usageOf(100, 0)
+  await step()
+  expect(await cacheLine()).toContain('% 60m ')
+
+  // Cuenta desde que se envió la petición, no desde que llegó la respuesta.
+  respond = async () => void (await clock.advance(2 * 60_000))
+  await step()
+  expect(await cacheLine()).toContain('% 58m ')
+  respond = async () => {}
+
+  // Con las dos duraciones cuenta la más corta.
+  usage = wrote(10, 40)
+  await step()
+  expect(await cacheLine()).toContain('% 5m ')
+  await clock.advance(4 * 60_000 + 30_000)
+  expect(await cacheLine()).toContain('% <1m ')
+  await clock.advance(30_000)
+  expect(await cacheLine()).toContain('% exp.')
+
+  // Compactar la quita, salvo si se omite o solo se prepara.
+  usage = wrote(0, 50)
+  await step()
+  const compact = (trigger: string, instructions?: string) =>
+    $.session.compact({ trigger, messages: [{ role: 'user', text: 'hola', toolUses: [] }], ...(instructions ? { instructions } : {}) } as never)
+  await compact('precompute')
+  await compact('manual', 'no')
+  expect(await cacheLine()).toContain('% 60m ')
+  await compact('manual')
+  expect(await cacheLine()).toContain('% ║')
 })
 
 test('la proyección solo sale si el límite de 5 h se agota antes del reinicio', async ($, on) => {
