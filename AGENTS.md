@@ -17,7 +17,7 @@ Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.
 - Ejecuta `claude plugin validate .` si tienes Claude Code disponible. Si falla, Claude Code no carga el mod.
 - Llama a `$.env.get` siempre con el nombre de la variable como texto literal (`$.env.get('HOME')`), nunca con una variable o un helper: Claude Code rechaza el módulo completo.
 - Ejecuta las pruebas con `claude plugin test .`. Comprueban, entre otras cosas, el ancho de cada línea.
-- Comprueba que `hooks/register.tsx` compila, por ejemplo con `npx esbuild hooks/register.tsx --loader:.tsx=tsx --jsx=preserve > /dev/null`.
+- Comprueba que `hooks/register.tsx` compila, por ejemplo con `pnpm dlx esbuild hooks/register.tsx --loader:.tsx=tsx --jsx=preserve > /dev/null`.
 - Cada línea del panel debe medir exactamente 30 columnas (`SIDEBAR_W`). Pasa por `clean` todo texto que venga de fuera y no uses emojis como símbolos.
 - `PLAN_PROMPT` y la descripción de la herramienta `plan` ocupan contexto en todas las sesiones: mantenlos breves.
 - Si cambias lo que muestra el panel o cómo se instala, actualiza el `README.md`.

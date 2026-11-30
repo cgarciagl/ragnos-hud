@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { Color, EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
-import type { Limit, Plan, StepStatus } from '../types'
-import { addTask, isFinished, padTo, planRows, replacePlan, updateTask, wrap } from './plan'
+import type { AgentStatus, Color, EngineInterface, Register, Timer, TurnUsage } from 'claude-code'
+import type { Limit, Plan, StepStatus, Turn } from '../types'
+import { addTask, clean, isFinished, padTo, planRows, replacePlan, updateTask, wrap } from './plan'
 import type { PlanRow } from './plan'
 
 const PANE = 'ragnos-hud'
@@ -11,6 +11,11 @@ const H5 = 5 * 3600_000
 const D7 = 7 * 24 * 3600_000
 const REFRESH_MS = 30_000
 const BLINK_MS = 500
+const AGENTS_MS = 2000
+// Al empezar la ventana de 5 h, la proyección variaría demasiado.
+const MIN_PROJECTION_MS = 30 * 60_000
+// Filas que se reservan para el plan antes de mostrar las del pie.
+const MIN_PLAN_ROWS = 6
 
 // Colores del tema activo de Claude Code: el panel cambia con /theme.
 const C = {
@@ -29,6 +34,8 @@ const HEADER = '▓▒░ RAGNOS HUD ░▒▓'
 const ACTIVE = ['►', '▻']
 const PAUSED = '‖'
 const MARK = { done: '✓', pending: '○', mixed: '…' } as const
+
+const ACTIVE_AGENT: readonly AgentStatus[] = ['pending', 'running', 'waiting']
 
 const PLAN_TOOL = 'mcp__ragnos-hud__plan'
 const PLAN_SPEC = {
@@ -66,25 +73,56 @@ The user relies on a side panel to see what you are doing, what is done and what
 const limits = atom({ plugin: 'ragnos-hud', key: 'limits' } as const, [], { shape: 'limits-1' })
 const plan = atom({ plugin: 'ragnos-hud', key: 'plan' } as const, null, { shape: 'plan-1' })
 const cacheHit = atom({ plugin: 'ragnos-hud', key: 'cacheHit' } as const, null, { shape: 'cacheHit-1' })
+const contextUsed = atom({ plugin: 'ragnos-hud', key: 'contextUsed' } as const, null, { shape: 'contextUsed-1' })
+const branch = atom({ plugin: 'ragnos-hud', key: 'branch' } as const, null, { shape: 'branch-1' })
+const turn = atom({ plugin: 'ragnos-hud', key: 'turn' } as const, null, { shape: 'turn-1' })
+const agents = atom({ plugin: 'ragnos-hud', key: 'agents' } as const, 0)
 const busy = atom({ plugin: 'ragnos-hud', key: 'busy' } as const, false)
 const tick = atom({ plugin: 'ragnos-hud', key: 'tick' } as const, 0)
 
 let refreshTimer: Timer | undefined
 let blinkTimer: Timer | undefined
+let agentsTimer: Timer | undefined
 // Entrada acumulada de las respuestas del turno en curso.
 let turnInput = { turnId: '', cached: 0, sent: 0 }
 
 const redraw = ($: EngineInterface) => void update($, tick, n => (n + 1) % 1_000_000)
 
-async function refreshLimits($: EngineInterface) {
-  const { rateLimits } = await $.session.usage()
+async function refreshUsage($: EngineInterface) {
+  const { context, rateLimits } = await $.session.usage()
   await update($, limits, () => rateLimits)
+  await update($, contextUsed, () => context.percent ?? null)
 }
 
-// El panel solo se redibuja seguido mientras Claude trabaja en un paso.
+// Sin rama (detached HEAD) se muestra el commit. Fuera de un repositorio, o si falla, nada.
+async function refreshBranch($: EngineInterface) {
+  const copy = await $.vcs.detect({ path: '.' }).catch(() => null)
+  const name = copy?.branch ?? (copy?.revision ? `@${copy.revision.slice(0, 7)}` : '')
+  await update($, branch, () => clean(name) || null)
+}
+
+// Los subagentes en segundo plano pueden seguir tras el turno: se consultan hasta que no quede ninguno.
+async function refreshAgents($: EngineInterface) {
+  const all = await $.agent.list().catch(() => [])
+  const count = all.filter(a => ACTIVE_AGENT.includes(a.status)).length
+  await update($, agents, () => count)
+  if (count > 0) {
+    agentsTimer ??= $.clock.every(AGENTS_MS, () => void refreshAgents($))
+  } else {
+    agentsTimer?.cancel()
+    agentsTimer = undefined
+  }
+}
+
+function refreshAll($: EngineInterface) {
+  void refreshUsage($)
+  void refreshBranch($)
+  void refreshAgents($)
+}
+
+// El panel solo se redibuja seguido durante un turno: por la duración y el paso en curso.
 async function syncBlink($: EngineInterface) {
-  const current = await read($, plan)
-  const isWorking = (await read($, busy)) && !!current?.steps.some(s => s.status === 'in_progress')
+  const isWorking = await read($, busy)
   if (isWorking && !blinkTimer) {
     blinkTimer = $.clock.every(BLINK_MS, () => redraw($))
   } else if (!isWorking && blinkTimer) {
@@ -102,21 +140,17 @@ async function showCache($: EngineInterface, { cached, sent }: { cached: number;
   if (sent > 0) await update($, cacheHit, () => (cached / sent) * 100)
 }
 
-async function changePlan($: EngineInterface, change: (current: Plan | null) => Plan | null) {
-  await update($, plan, change)
-  await syncBlink($)
-}
-
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await update($, busy, () => false)
+    await update($, turn, last => (last?.durationMs === undefined ? null : last))
     await $.tool.register(PLAN_SPEC)
-    await $.command.register({ name: 'ragnos', description: 'Abre el panel Ragnos HUD: límites de uso y plan actual' })
+    await $.command.register({ name: 'ragnos', description: 'Abre el panel Ragnos HUD: límites de uso, plan y estado de la sesión' })
     void $.ui.open({ id: PANE, title: 'RAGNOS', columns: SIDEBAR_W })
-    void refreshLimits($)
-    // Mantiene al día la cuenta atrás y el marcador de ritmo de los límites.
+    refreshAll($)
+    // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
     refreshTimer ??= $.clock.every(REFRESH_MS, () => {
-      void refreshLimits($)
+      refreshAll($)
       void syncBlink($)
       redraw($)
     })
@@ -124,23 +158,27 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
-    // /clear no vuelve a lanzar session.start: la conversación nueva empieza sin plan ni caché.
+    // /clear no vuelve a lanzar session.start: la conversación nueva empieza sin los datos de la anterior.
     if (e.reason === 'clear') {
       await update($, busy, () => false)
       await update($, cacheHit, () => null)
-      await changePlan($, () => null)
+      await update($, contextUsed, () => null)
+      await update($, turn, () => null)
+      await update($, plan, () => null)
+      await syncBlink($)
     }
     return next(e)
   })
 
   on('session.measure', async ($, e, next) => {
     await update($, limits, () => e.rateLimits)
+    await update($, contextUsed, () => e.context.percent ?? null)
     return next(e)
   })
 
   on('command.run', { command: 'ragnos' }, async $ => {
     await $.ui.open({ id: PANE, title: 'RAGNOS', columns: SIDEBAR_W })
-    void refreshLimits($)
+    refreshAll($)
     return { text: 'Ragnos HUD abierto.' }
   })
 
@@ -151,27 +189,42 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (e.agentId !== undefined) return next(e)
+    if (e.agentId !== undefined) {
+      void refreshAgents($)
+      return next(e)
+    }
+    const startedAt = await $.clock.now()
+    await update($, turn, (): Turn => ({ startedAt }))
     await update($, busy, () => true)
+    await syncBlink($)
     // Un plan terminado se queda a la vista hasta el siguiente mensaje.
-    await changePlan($, current => (current && e.text && isFinished(current) ? null : current))
+    await update($, plan, current => (current && e.text && isFinished(current) ? null : current))
     return next(e)
   })
 
-  // La caché se actualiza con cada respuesta: un turno largo o interrumpido también la muestra.
+  // La caché y el contexto cambian con cada respuesta: así también se ven en un turno largo o interrumpido.
   on('turn.step', async function* ($, e, next) {
+    // Las herramientas de la respuesta anterior pueden haber cambiado de rama.
+    if (e.agentId === undefined) void refreshBranch($)
     const response = yield* next(e)
     if (e.agentId === undefined && response.usage) {
       const { cached, sent } = inputOf(response.usage)
       const before = turnInput.turnId === e.turnId ? turnInput : { cached: 0, sent: 0 }
       turnInput = { turnId: e.turnId, cached: before.cached + cached, sent: before.sent + sent }
       await showCache($, turnInput)
+      void refreshUsage($)
     }
     return response
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId !== undefined) return next(e)
+    if (e.agentId !== undefined) {
+      const ended = await next(e)
+      void refreshAgents($)
+      return ended
+    }
+    const { durationMs } = e
+    await update($, turn, (last): Turn => ({ startedAt: last?.startedAt ?? 0, durationMs }))
     await update($, busy, () => false)
     await syncBlink($)
     if (e.usage) await showCache($, inputOf(e.usage))
@@ -183,14 +236,14 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return { deny: 'Only the main conversation publishes the plan.' }
     const { goal, steps } = e as { goal?: unknown; steps?: unknown }
     if (!Array.isArray(steps)) return { deny: '`steps` must be an array.' }
-    await changePlan($, current => replacePlan(current, 'hud', goal, steps))
+    await update($, plan, current => replacePlan(current, 'hud', goal, steps))
     return { result: 'Plan updated.' }
   })
 
   on('tool.call', { tool: 'TodoWrite' }, async ($, e, next) => {
     const ran = await next(e)
     if (ran.deny === undefined && !ran.isError && e.agentId === undefined) {
-      await changePlan($, current => replacePlan(current, 'todo', '', e.todos))
+      await update($, plan, current => replacePlan(current, 'todo', '', e.todos))
     }
     return ran
   })
@@ -200,7 +253,7 @@ export const register: Register = on => {
     const ran = await next(e)
     if (ran.deny === undefined && !ran.isError) {
       const task = ran.result?.task
-      await changePlan($, current => addTask(current, task?.id, task?.subject))
+      await update($, plan, current => addTask(current, task?.id, task?.subject))
     }
     return ran
   })
@@ -209,7 +262,7 @@ export const register: Register = on => {
     const ran = await next(e)
     if (ran.deny === undefined && !ran.isError && ran.result?.success) {
       const { taskId, subject, status } = e
-      await changePlan($, current => updateTask(current, { taskId, subject, status }))
+      await update($, plan, current => updateTask(current, { taskId, subject, status }))
     }
     return ran
   })
@@ -219,6 +272,10 @@ export const register: Register = on => {
     const rateLimits = await read($, limits)
     const currentPlan = await read($, plan)
     const hit = await read($, cacheHit)
+    const context = await read($, contextUsed)
+    const branchName = await read($, branch)
+    const agentCount = await read($, agents)
+    const lastTurn = await read($, turn)
     const isBusy = await read($, busy)
     const t = await read($, tick)
     const now = await $.clock.now()
@@ -244,6 +301,19 @@ export const register: Register = on => {
         {T(' ┃', C.accent, { bold: true })}
       </Box>
     )
+    // Separador con un título a la izquierda y la duración del turno a la derecha, ambos opcionales.
+    const rule = (title: string, time: string) => {
+      const start = title ? `╠═[ ${title} ]` : '╠'
+      const end = time ? '═╣' : '╣'
+      return (
+        <Box width={W}>
+          {T(start, title ? C.accent : C.frame, { bold: !!title })}
+          {T('═'.repeat(W - start.length - time.length - end.length), C.frame)}
+          {T(time, isBusy ? C.accent : C.label)}
+          {T(end, C.frame)}
+        </Box>
+      )
+    }
     const frame = (l: string, r: string) => <Box width={W}>{T(l + '═'.repeat(W - 2) + r, C.frame)}</Box>
     const bar = (fraction: number, len: number, color: Color) => {
       const n = Math.round(Math.max(0, Math.min(1, fraction)) * len)
@@ -281,13 +351,27 @@ export const register: Register = on => {
       const hh = Math.floor((m % 1440) / 60)
       return d ? `${d}d${String(hh).padStart(2, '0')}h` : hh ? `${hh}h${String(m % 60).padStart(2, '0')}m` : `${m}m`
     }
+    const turnTime = (ms: number) => {
+      const s = Math.max(0, Math.floor(ms / 1000))
+      return s >= 3600 ? dur(ms) : s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`
+    }
     const resetIn = (l?: Limit) => {
       const r = l?.resetsAt ? Date.parse(l.resetsAt) : NaN
       return Number.isFinite(r) ? dur(r - now) : '--'
     }
 
+    // Cuánto falta para agotar la ventana al ritmo medio actual; null si alcanza hasta el reinicio.
+    const exhaustedIn = (l: Limit | undefined, windowMs: number) => {
+      const left = l?.resetsAt ? Date.parse(l.resetsAt) - now : NaN
+      const elapsed = windowMs - left
+      if (!l || !(left > 0) || elapsed < MIN_PROJECTION_MS || l.percentUsed <= 0 || l.percentUsed >= 100) return null
+      const ms = ((100 - l.percentUsed) * elapsed) / l.percentUsed
+      return ms < left ? ms : null
+    }
+
     const l5 = rateLimits.find(l => l.kind === 'five_hour')
     const l7 = rateLimits.find(l => l.kind === 'seven_day')
+    const exhausted = exhaustedIn(l5, H5)
     const limitsHead = '┣━┫ LÍMITES ┣'
     const limitsSection = [
       <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.accent, { bold: true })}</Box>,
@@ -299,22 +383,36 @@ export const register: Register = on => {
             T(`5h ${resetIn(l5)} · 7d ${resetIn(l7)}`.padEnd(INNER - 2), C.label),
           ])
         : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint)),
+      ...(exhausted === null
+        ? []
+        : [hot(T(`▲ 5h al 100% en ~${dur(exhausted)}`.padEnd(INNER), C.warn, { bold: true }))]),
     ]
 
-    const cacheSection = () => {
-      if (hit === null) return []
-      const color = hit >= 80 ? C.ok : hit >= 50 ? C.warn : C.bad
-      const label = 'caché '
-      const pct = `${Math.round(hit)}%`.padStart(5)
-      return [
-        frame('╠', '╣'),
-        edge([
-          T(label, C.label),
-          ...bar(hit / 100, INNER - label.length - pct.length, color),
-          T(pct, color, { bold: true }),
-        ]),
-      ]
+    const meter = (label: string, percent: number, color: Color) => {
+      const pct = `${Math.round(percent)}%`.padStart(5)
+      return edge([
+        T(label, C.label),
+        ...bar(percent / 100, INNER - label.length - pct.length, color),
+        T(pct, color, { bold: true }),
+      ])
     }
+    const agentsRow = () => {
+      const text = agentCount === 1 ? '1 agente activo' : `${agentCount} agentes activos`
+      return edge([T('► ', C.accent, { bold: true }), T(padTo(text, INNER - 2), C.text)])
+    }
+    const branchRow = (name: string) => {
+      const label = 'rama  '
+      const width = INNER - label.length
+      return edge([T(label, C.label), T(padTo(wrap(name, width, 1).join(''), width), C.text)])
+    }
+    const branchLine = branchName ? branchRow(branchName) : null
+    // De más a menos importante: si falta alto, se quitan desde el final.
+    const footerRows = [
+      ...(agentCount > 0 ? [agentsRow()] : []),
+      ...(context === null ? [] : [meter('ctx   ', context, context >= 85 ? C.bad : context >= 70 ? C.warn : C.ok)]),
+      ...(branchLine ? [branchLine] : []),
+      ...(hit === null ? [] : [meter('caché ', hit, hit >= 80 ? C.ok : hit >= 50 ? C.warn : C.bad)]),
+    ]
 
     const stepLook = (status: StepStatus): { mark: string; markColor: Color; color: Color; bold: boolean } => {
       if (status === 'done') return { mark: MARK.done, markColor: C.ok, color: C.label, bold: false }
@@ -335,6 +433,8 @@ export const register: Register = on => {
         ]),
       )
     }
+    const turnMs = lastTurn && (lastTurn.durationMs ?? now - lastTurn.startedAt)
+    const time = turnMs === null ? '' : ` ${turnTime(turnMs)} `
     // `room`: filas disponibles para toda la sección. Si faltan, primero se recorta el objetivo.
     const planSection = ({ goal, steps }: Plan, room: number) => {
       const done = steps.filter(s => s.status === 'done').length
@@ -342,12 +442,8 @@ export const register: Register = on => {
       const isDone = done === steps.length
       const goalLines = room >= 10 ? 2 : room >= 6 ? 1 : 0
       const goalRows = wrap(goal, INNER, goalLines).map(line => edge(T(padTo(line, INNER), C.text, { bold: true })))
-      const head = '╠═[ PLAN ]'
       return [
-        <Box width={W}>
-          {T(head, C.accent, { bold: true })}
-          {T('═'.repeat(W - head.length - 1) + '╣', C.frame)}
-        </Box>,
+        rule('PLAN', time),
         ...goalRows,
         edge([
           ...bar(done / steps.length, INNER - count.length, isDone ? C.ok : C.accent),
@@ -357,11 +453,15 @@ export const register: Register = on => {
       ]
     }
 
-    // Filas fijas: marco (2), cabecera (1) y límites. Con poco alto, el plan desplaza a la caché.
+    // Filas fijas: marco (2), cabecera (1) y límites. El pie usa lo que sobra tras reservar las del plan.
     const bodyRows = e.props.scroll.bodyRows
     const room = (bodyRows > 0 ? bodyRows : Infinity) - 3 - limitsSection.length
-    const cache = cacheSection()
-    const footer = !currentPlan || room - cache.length >= 6 ? cache : []
+    const kept = footerRows.slice(0, Math.max(0, room - 1 - (currentPlan ? MIN_PLAN_ROWS : 0)))
+    // La rama se dibuja al final, debajo de las barras, aunque la caché se oculte antes.
+    const shown = [...kept.filter(r => r !== branchLine), ...kept.filter(r => r === branchLine)]
+    // La duración va en la cabecera del plan o, si no hay plan, en el separador del pie.
+    const hasFooter = shown.length > 0 || (!currentPlan && time !== '')
+    const footer = hasFooter ? [rule('', currentPlan ? '' : time), ...shown] : []
     const left = Math.floor((INNER - HEADER.length) / 2)
 
     return (

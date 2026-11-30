@@ -9,12 +9,19 @@ export type PlanSource = 'hud' | 'todo' | 'tasks'
 
 export type Plan = { source: PlanSource; goal: string; steps: Step[] }
 
+// Sin durationMs, el turno sigue en curso.
+export type Turn = { startedAt: number; durationMs?: number }
+
 declare module 'claude-code' {
   interface PluginState {
     'ragnos-hud': {
       limits: Shaped<Limit[]>
       plan: Shaped<Plan | null>
       cacheHit: Shaped<number | null>
+      contextUsed: Shaped<number | null>
+      branch: Shaped<string | null>
+      turn: Shaped<Turn | null>
+      agents: number
       busy: boolean
       tick: number
     }

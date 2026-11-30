@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { AgentInfo, AgentStatus, On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { clean, planRows, widthOf, wrap } from '../hooks/plan'
 import type { Step, StepStatus } from '../types'
@@ -12,14 +12,39 @@ const LIMITS = [
   { kind: 'seven_day', percentUsed: 58, resetsAt: '2026-12-03T16:00:00Z' },
 ]
 
+type World = {
+  limits: typeof LIMITS
+  percent?: number
+  branch: string | null
+  hasRepo: boolean
+  agents: AgentStatus[]
+}
+
 // Los hooks de la prueba hacen de motor: nada más responde por debajo del plugin.
-async function start($: Engine, on: On) {
+async function start($: Engine, on: On, changes: Partial<World> = {}) {
+  const world: World = { limits: LIMITS, branch: null, hasRepo: false, agents: [], ...changes }
   const clock = mock.clock(on, { now: NOW })
   on('command.register', () => ({ value: { command: 'ragnos' } }))
   on('tool.register', () => ({ value: { tool: PLAN_TOOL } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.usage', () => ({
-    value: { startedAt: NOW, context: {} as never, rateLimits: LIMITS },
+    value: { startedAt: NOW, context: { window: 200_000, percent: world.percent }, rateLimits: world.limits },
+  }))
+  on('vcs.detect', () =>
+    world.hasRepo
+      ? {
+          vcs: 'git',
+          root: '/',
+          mainRoot: '/',
+          revision: '23d63dbc88530398d62dedd029432f7092602d19',
+          branch: world.branch,
+          defaultBranch: 'main',
+          remote: null,
+        }
+      : null,
+  )
+  on('agent.list', () => ({
+    value: world.agents.map((status, i) => ({ id: `a${i}`, status }) as AgentInfo),
   }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ reason: e.reason, sessionId: e.sessionId }))
@@ -27,7 +52,7 @@ async function start($: Engine, on: On) {
   on('turn.complete', (_, e) => ({ text: e.answer }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.settle()
-  return clock
+  return { clock, world }
 }
 
 async function draw($: Engine, bodyRows = 40) {
@@ -99,7 +124,7 @@ test('sin plan se ven los límites y no aparece la sección PLAN', async ($, on)
 })
 
 test('el plan avanza, se pausa al acabar el turno y se va con el siguiente mensaje', async ($, on) => {
-  const clock = await start($, on)
+  const { clock } = await start($, on)
   await startTurn($)
   await publish($, 'Rediseñar el HUD', [['Uno', 'done'], ['Dos', 'in_progress'], ['Tres', 'pending']])
 
@@ -219,6 +244,154 @@ test('la instrucción solo se añade si la herramienta está disponible', async 
 
   expect((await compose([PLAN_TOOL])).sections.map(s => s.id)).toEqual(['intro', 'ragnos-hud:plan'])
   expect((await compose(['Bash'])).sections.map(s => s.id)).toEqual(['intro'])
+})
+
+test('el contexto y la rama se ven y se actualizan con cada respuesta', async ($, on) => {
+  on('turn.step', async function* (_, e) {
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: '',
+      toolUses: [],
+      stopReason: 'tool_use' as const,
+      usage: usageOf(50, 50),
+    }
+  })
+  const { clock, world } = await start($, on, { percent: 42, hasRepo: true, branch: 'main' })
+  let rows = await draw($)
+  expect(rows.some(r => r.includes('ctx') && r.includes(' 42%'))).toBe(true)
+  expect(has(rows, 'rama  main')).toBe(true)
+
+  world.percent = 71
+  world.branch = 'feature/una-rama-con-un-nombre-larguísimo'
+  await startTurn($)
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 }));
+  await clock.settle()
+  rows = await draw($)
+  expect(has(rows, ' 71%')).toBe(true)
+  expect(rows.some(r => r.includes('rama  feature/') && r.includes('…'))).toBe(true)
+
+  // Detached HEAD, y después fuera de un repositorio y con el contexto recién compactado.
+  world.branch = null
+  await clock.advance(30_000)
+  expect(has(await draw($), 'rama  @23d63db ')).toBe(true)
+  world.hasRepo = false
+  world.percent = undefined
+  await clock.advance(30_000)
+  rows = await draw($)
+  expect(has(rows, 'rama')).toBe(false)
+  expect(has(rows, 'ctx')).toBe(false)
+})
+
+test('la proyección solo sale si el límite de 5 h se agota antes del reinicio', async ($, on) => {
+  const { clock, world } = await start($, on)
+  const drawWith = async (percentUsed: number, resetsAt: string) => {
+    world.limits = [{ kind: 'five_hour', percentUsed, resetsAt }]
+    await $.command.run({ command: 'ragnos', args: '' } as never)
+    await clock.settle()
+    return draw($)
+  }
+  expect(has(await draw($), 'al 100%')).toBe(false)
+
+  // 75 % en 3 h: el 25 % restante dura 1 h y faltan 2 h para el reinicio.
+  expect(has(await drawWith(75, '2026-11-30T14:00:00Z'), '▲ 5h al 100% en ~1h00m')).toBe(true)
+  // A los 20 minutos todavía no hay datos suficientes.
+  expect(has(await drawWith(40, '2026-11-30T16:40:00Z'), 'al 100%')).toBe(false)
+  expect(has(await drawWith(0, '2026-11-30T14:00:00Z'), 'al 100%')).toBe(false)
+  expect(has(await drawWith(100, '2026-11-30T14:00:00Z'), 'al 100%')).toBe(false)
+  // El reinicio ya pasó y aún no han llegado datos nuevos.
+  expect(has(await drawWith(90, '2026-11-30T11:59:00Z'), 'al 100%')).toBe(false)
+})
+
+test('los subagentes activos se cuentan hasta que terminan, aunque acabe el turno', async ($, on) => {
+  const { clock, world } = await start($, on)
+  expect(has(await draw($), 'agente')).toBe(false)
+
+  await startTurn($)
+  world.agents = ['running', 'waiting', 'idle', 'completed']
+  await $.turn.start({ text: 'x', turnId: 'a-t1', agentId: 'a0' })
+  await clock.settle()
+  expect(has(await draw($), '► 2 agentes activos')).toBe(true)
+
+  await endTurn($)
+  world.agents = ['running', 'completed']
+  await clock.advance(2000)
+  expect(has(await draw($), '► 1 agente activo ')).toBe(true)
+
+  world.agents = ['completed', 'killed']
+  await clock.advance(2000)
+  expect(has(await draw($), 'agente')).toBe(false)
+})
+
+test('la duración avanza durante el turno, se queda al acabar y /clear la quita', async ($, on) => {
+  const { clock } = await start($, on)
+  await startTurn($)
+  await clock.advance(45_000)
+  expect(has(await draw($), ' 45s ═╣')).toBe(true)
+
+  await publish($, 'Meta', [['Uno', 'in_progress']])
+  await clock.advance(147_000)
+  let rows = await draw($)
+  expect(rows.some(r => r.includes('[ PLAN ]') && r.includes(' 3m12s ═╣'))).toBe(true)
+  expect(rows.filter(r => r.includes('3m12s')).length).toBe(1)
+
+  // Un subagente no reinicia la cuenta ni la detiene.
+  await $.turn.start({ text: 'x', turnId: 'a-t1', agentId: 'a0' })
+  await clock.advance(1000)
+  expect(has(await draw($), ' 3m13s ')).toBe(true)
+
+  await $.turn.complete({ answer: '', durationMs: 3_900_000, isAborted: false, turnId: 't1', reason: 'answer' })
+  await clock.advance(60_000)
+  expect(has(await draw($), ' 1h05m ═╣')).toBe(true)
+
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: {} as never })
+  expect(has(await draw($), '1h05m')).toBe(false)
+})
+
+test('si falta alto, el pie se recorta desde la caché hasta los agentes', async ($, on) => {
+  await start($, on, {
+    percent: 42,
+    hasRepo: true,
+    branch: 'main',
+    agents: ['running'],
+    limits: [
+      { kind: 'five_hour', percentUsed: 75, resetsAt: '2026-11-30T14:00:00Z' },
+      { kind: 'seven_day', percentUsed: 58, resetsAt: '2026-12-03T16:00:00Z' },
+    ],
+  })
+  await startTurn($)
+  await endTurn($)
+  const footer = ['1 agente activo', 'ctx', 'rama', 'caché']
+  const check = async () => {
+    for (let height = 12; height <= 40; height++) {
+      const rows = await draw($, height)
+      expect(rows.length, `alto ${height}`).toBeLessThanOrEqual(height)
+      expect(has(rows, '5h al 100%'), `alto ${height}`).toBe(true)
+      const visible = footer.map(text => has(rows, text))
+      expect(visible, `alto ${height}`).toEqual([...visible].sort((a, b) => Number(b) - Number(a)))
+    }
+    const tall = await draw($, 40)
+    for (const text of footer) expect(has(tall, text), text).toBe(true)
+    // La rama es el último renglón antes del marco, justo debajo de la caché.
+    expect(tall.at(-3)).toContain('caché')
+    expect(tall.at(-2)).toContain('rama  main')
+  }
+  await check()
+
+  const steps = Array.from({ length: 12 }, (_, i): [string, string] => [
+    i === 6 ? 'ACTUAL con una descripción larga que ocupa varias líneas' : `Paso ${i + 1}`,
+    i < 6 ? 'done' : i === 6 ? 'in_progress' : 'pending',
+  ])
+  await publish($, 'Un objetivo bastante largo que no cabe en una sola línea', steps)
+  await check()
+  for (let height = 12; height <= 40; height++) {
+    expect(has(await draw($, height), 'ACTUAL'), `alto ${height}`).toBe(true)
+  }
+  // Con las dos barras, la proyección y los cuatro datos del pie, la caché cabe desde 19 filas.
+  const short = await draw($, 18)
+  expect(has(short, 'caché')).toBe(false)
+  expect(short.at(-2)).toContain('rama  main')
+  expect(has(await draw($, 19), 'caché')).toBe(true)
 })
 
 test('con cualquier alto razonable cabe todo y el paso actual sigue visible', async ($, on) => {

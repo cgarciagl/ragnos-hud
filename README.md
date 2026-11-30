@@ -1,12 +1,16 @@
 # Ragnos HUD
 
-Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra cómo vas con tus límites de uso y en qué está trabajando Claude.
+Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra cómo vas con tus límites de uso, en qué está trabajando Claude y el estado de la sesión.
 
-- **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio.
+- **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio. Si al ritmo medio de la ventana de 5 h la agotarías antes del reinicio, una línea más lo avisa (`▲ 5h al 100% en ~1h20m`). Es una estimación y no aparece en los primeros 30 minutos de la ventana.
 - **Plan:** el objetivo, el progreso y los pasos de la tarea actual. Solo aparece cuando hay un plan.
+- **Duración del turno:** cuánto lleva el turno actual o cuánto duró el último. Está en la cabecera del plan o, si no hay plan, en el separador de debajo de los límites.
+- **Agentes:** cuántos subagentes y compañeros de equipo siguen activos, incluidos los que esperan algo. Solo aparece si hay alguno.
+- **Contexto (`ctx`):** el % de la ventana de contexto en uso. Pasa a color de aviso al 70 % y de error al 85 %. Aparece con la primera respuesta de Claude y se actualiza con cada una.
 - **Caché:** una barra con el % de la entrada del turno actual (o del último) que se leyó de la caché. Aparece con la primera respuesta de Claude y se actualiza con cada una.
+- **Rama:** en el último renglón, la rama de git de la carpeta de la sesión, o el commit (`@23d63db`) si no hay ninguna activa. Se actualiza cada 30 segundos y cada vez que Claude consulta al modelo. Fuera de un repositorio no aparece.
 
-Los límites, el plan y la caché se obtienen de la propia sesión de Claude Code. El panel no lee tus logs.
+Todos los datos se obtienen de Claude Code. El panel no lee tus logs.
 
 ## El plan
 
@@ -63,10 +67,11 @@ La nueva versión se carga en la siguiente sesión, o al instante con `/reload-p
 
 El panel se abre solo al empezar una sesión en terminales anchas. Si no aparece, ábrelo con `/ragnos`.
 
-Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (`✓ 6 hechos`, `○ 4 más`). Si hace falta más espacio, se recorta el objetivo y se oculta la caché.
+Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (`✓ 6 hechos`, `○ 4 más`). Para dejar sitio al plan, se ocultan primero la caché, luego la rama, el contexto y los agentes, y también se recorta el objetivo.
 
 ## Limitaciones
 
 - El plan muestra lo que informa Claude: el panel no comprueba que un paso esté bien hecho, y alguna actualización puede llegar tarde.
 - La instrucción y la herramienta ocupan algo de contexto en todas las sesiones, y cada actualización del plan es una llamada más.
+- La rama usa una función experimental de Claude Code (`$.vcs`). Si cambia o falla, la rama deja de mostrarse.
 - Las barras de límites solo aparecen cuando Claude Code ya ha recibido esos datos de la API.
