@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, AgentStatus, On, TurnUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
+import { clawdRows } from '../hooks/clawd'
+import type { ClawdMood } from '../hooks/clawd'
 import { clean, planRows, widthOf, wrap } from '../hooks/plan'
 import { addSample, recentPace } from '../hooks/usage'
 import type { Sample, Step, StepStatus } from '../types'
@@ -607,6 +609,54 @@ test('emojis, saltos de línea, acentos y caracteres anchos no descuadran el mar
   const rows = await draw($)
   expect(has(rows, '✓ Añadir café')).toBe(true)
   expect(has(rows, ' 1/3')).toBe(true)
+})
+
+test('Clawd aparece solo si sobra alto, camina durante el turno y celebra el plan terminado', async ($, on) => {
+  const { clock } = await start($, on)
+  const IDLE = '▐▛███▜▌'
+  const sprite = (rows: string[]) => rows.filter(r => /[▘▝▛▜▐▌█]/.test(r) && !r.includes('%')).join('\n')
+
+  // Sin turno, quieto y centrado, con una fila libre encima; solo si cabe.
+  let rows = await draw($)
+  expect(has(rows, IDLE)).toBe(true)
+  const at = rows.findIndex(r => r.includes(IDLE))
+  expect(rows[at - 1]).toBe(`║${' '.repeat(28)}║`)
+  expect(has(await draw($, 10), IDLE)).toBe(false)
+  for (let height = 8; height <= 40; height++) {
+    expect((await draw($, height)).length, `alto ${height}`).toBeLessThanOrEqual(height)
+  }
+
+  // Durante el turno camina: cambia de sitio con cada redibujado y mira hacia donde va.
+  await startTurn($)
+  const first = sprite(await draw($))
+  expect(first).toContain('▐█▛██▛▌')
+  await clock.advance(1000)
+  const second = sprite(await draw($))
+  expect(second).not.toBe(first)
+
+  // Al acabar con el plan terminado, celebra con los brazos arriba.
+  await publish($, 'Meta', [['Uno', 'done']])
+  await endTurn($)
+  rows = await draw($)
+  expect(has(rows, '▗▐▛███▜▌▖')).toBe(true)
+  // Sigue por encima del pie: la rama y el resto no se mueven.
+  expect(rows.findIndex(r => r.includes('▗▐▛'))).toBeLessThan(rows.findIndex(r => r.includes('caché')))
+})
+
+test('cada fotograma de Clawd mide justo el ancho pedido', () => {
+  const moods: ClawdMood[] = ['walk', 'idle', 'cheer']
+  for (const width of [9, 10, 12, 26])
+    for (const mood of moods)
+      for (let t = 0; t < 60; t++) {
+        const rows = clawdRows(mood, t, width)
+        expect(rows.length).toBe(3)
+        for (const row of rows) expect(widthOf(row), `${mood} ${width} ${t}`).toBe(width)
+      }
+  // Va de un borde al otro y vuelve.
+  const xs = Array.from({ length: 34 }, (_, t) => clawdRows('walk', t, 26)[1]!.indexOf('▝'))
+  expect(Math.min(...xs)).toBe(0)
+  expect(Math.max(...xs)).toBe(17)
+  expect(xs[33]).toBe(1)
 })
 
 test('wrap y clean respetan el ancho', () => {

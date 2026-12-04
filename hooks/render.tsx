@@ -1,7 +1,9 @@
 import type { Color, EngineInterface, RenderInput } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
 import { ACTIVE, C, D1, D7, H5, HEADER, INNER, MARK, MIN_PLAN_ROWS, PAUSED, SIDEBAR_W } from './config'
-import { padTo, planRows, widthOf, wrap } from './plan'
+import { CLAWD_ROWS, clawdRows, isSparkle } from './clawd'
+import type { ClawdMood } from './clawd'
+import { isFinished, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
 import { readHud } from './state'
 import { exhaustedIn, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
@@ -256,13 +258,34 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const hasFooter = shown.length > 0 || (!currentPlan && time !== '')
   const footer = hasFooter ? [rule('', currentPlan ? '' : time), ...shown] : []
   const left = Math.floor((INNER - HEADER.length) / 2)
+  const planLines = currentPlan ? planSection(currentPlan, room - footer.length) : []
+
+  // Clawd solo sale si sobra alto conocido para él y una fila de aire encima. Camina sobre el
+  // separador del pie, o sobre el marco si no hay pie, para que la rama siga en el último renglón.
+  const spare = room - planLines.length - footer.length
+  const mood: ClawdMood = isBusy ? 'walk' : currentPlan && isFinished(currentPlan) ? 'cheer' : 'idle'
+  const clawdLine = (row: string) => {
+    const runs: { text: string; color: Color }[] = []
+    for (const ch of row) {
+      const color = ch === ' ' || isSparkle(ch) ? C.label : C.accent
+      const last = runs.at(-1)
+      if (last?.color === color) last.text += ch
+      else runs.push({ text: ch, color })
+    }
+    return edge(runs.map(({ text, color }) => T(text, color)))
+  }
+  const clawd =
+    bodyRows > 0 && spare >= CLAWD_ROWS + 1
+      ? [edge(T(' '.repeat(INNER), C.text)), ...clawdRows(mood, t, INNER).map(clawdLine)]
+      : []
 
   return (
     <Box flexDirection="column" width={W} flexShrink={0} flexGrow={0}>
       {frame('╔', '╗')}
       {edge(T((' '.repeat(left) + HEADER).padEnd(INNER), C.accent, { bold: true }))}
       {limitsSection}
-      {currentPlan ? planSection(currentPlan, room - footer.length) : null}
+      {planLines}
+      {clawd}
       {footer}
       {frame('╚', '╝')}
     </Box>
