@@ -10,6 +10,8 @@ Usa versionado semántico (`MAYOR.MENOR.PARCHE`):
 - **MENOR** (0.2.1 → 0.3.0): funciones nuevas (secciones, animaciones, comandos).
 - **MAYOR** (0.3.0 → 1.0.0): cambios incompatibles (por ejemplo, el formato del estado guardado).
 
+Añade también una sección `## [X.Y.Z] - AAAA-MM-DD` arriba de `CHANGELOG.md` con los cambios del commit, en frases breves para quien usa el plugin. Al llegar a `main`, la CI crea con ese texto la etiqueta `vX.Y.Z` y la release de GitHub.
+
 Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.ts`, sube también el `shape` de su atom en `hooks/state.ts` (por ejemplo, `plan-1` → `plan-2`).
 
 ## Estructura de `hooks/`
@@ -42,6 +44,6 @@ Claude Code impone dos reglas al repartir el código (si no, rechaza el módulo)
 
 ## CI
 
-`.github/workflows/ci.yml` repite estas comprobaciones en cada push a `main` y en cada PR, y falla si algún commit no sube `version`. Puedes comprobarlo antes con `.github/scripts/check-version.sh origin/main`.
+`.github/workflows/ci.yml` repite estas comprobaciones en cada push a `main` y en cada PR, y falla si algún commit no sube `version` o si `CHANGELOG.md` no tiene la sección de la versión. En cada push a `main` que pase, crea la etiqueta y la release de la versión si aún no existen (`.github/scripts/release.sh`). Puedes comprobarlo antes con `.github/scripts/check-version.sh origin/main`.
 
 La CI instala una versión fija de Claude Code. Para usar una más nueva, cambia el número en `ci.yml` y comprueba antes que `claude plugin validate .` y `claude plugin test .` pasen con ella.

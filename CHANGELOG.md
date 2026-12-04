@@ -1,0 +1,105 @@
+# Cambios
+
+Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
+
+## [0.10.4] - 2026-12-04
+
+- CHANGELOG con el historial de versiones.
+- La CI crea la etiqueta y la release de GitHub de cada versión nueva, y comprueba que el CHANGELOG tiene su sección.
+
+## [0.10.3] - 2026-12-04
+
+- GIF del panel en el README, dibujado con el código real del panel.
+
+## [0.10.2] - 2026-12-04
+
+- Icono del plugin y datos para el directorio de plugins de Claude (`displayName`, `homepage`, `repository`, `keywords`).
+- Sección de privacidad en el README y guía para enviarlo al directorio (`docs/PUBLICAR.md`).
+
+## [0.10.1] - 2026-12-04
+
+- README corregido y completo: duración del turno, contexto, colores de las barras y sección de desarrollo.
+
+## [0.10.0] - 2026-12-04
+
+- Las lecturas del límite de 5 h se comparten entre sesiones, así que una sesión nueva no empieza la proyección de cero.
+- Con muy poco alto nada queda fuera del panel: ceden su fila el título, la cabecera de límites y la línea de reinicios.
+- La caché escrita sin duración conocida cuenta como 5 minutos, igual que `/cost`.
+- Corrige promesas sin manejar cada 30 s y una consulta de cambios que podía quedarse bloqueada.
+- La CI fija la versión de Claude Code.
+
+## [0.9.0] - 2026-12-04
+
+- Clawd animado cuando sobra alto: camina mientras Claude trabaja, celebra el plan terminado y espera quieto el resto del tiempo.
+
+## [0.8.3] - 2026-12-04
+
+- `register.tsx` dividido en módulos, sin cambios de comportamiento.
+
+## [0.8.2] - 2026-12-04
+
+- CI con GitHub Actions: valida el plugin, ejecuta las pruebas, compila el módulo y exige subir la versión en cada commit.
+
+## [0.8.1] - 2026-12-04
+
+- Sin avisos de `claude plugin validate`.
+
+## [0.8.0] - 2026-11-30
+
+- Proyección de 7 días, y la de 5 h con el ritmo de la última hora.
+- `--` en los límites ya reiniciados, aviso si la caché es de otro modelo y crecimiento del contexto en tokens.
+- Menos consultas: los agentes en espera se consultan menos y el panel se redibuja cada segundo si no hay un paso en curso.
+
+## [0.7.0] - 2026-11-30
+
+- Cuenta atrás de la caché, archivos con cambios sin commit junto a la rama y crecimiento del contexto en el turno.
+
+## [0.6.0] - 2026-11-30
+
+- Contexto en uso, aviso de agotamiento del límite de 5 h, subagentes activos, duración del turno y rama de git.
+
+## [0.5.1] - 2026-11-30
+
+- La caché se ve desde la primera respuesta del turno.
+
+## [0.5.0] - 2026-11-30
+
+- Sección PLAN y herramienta `plan`; también lee `TodoWrite` y `TaskCreate`/`TaskUpdate`.
+- Quita las secciones que leían los logs, que daban cifras incompletas.
+- Pruebas con `claude plugin test`.
+
+## [0.4.2] - 2026-11-07
+
+- Ajusta el alto útil del panel y el estado vacío del tanque de aciertos.
+
+## [0.4.1] - 2026-11-07
+
+- Quita la sección SEMANA 7D para dar más alto al tanque.
+
+## [0.4.0] - 2026-11-07
+
+- Quita el mapa de 7 días; el tanque de aciertos crece con el alto sobrante.
+
+## [0.3.0] - 2026-11-07
+
+- Con alto intermedio, prioriza el mapa de 7 días.
+
+## [0.2.3] - 2026-11-07
+
+- Corrige la carga del módulo: `$.env.get` con nombres literales.
+
+## [0.2.2] - 2026-11-07
+
+- README: cómo actualizar el plugin.
+
+## [0.2.1] - 2026-11-07
+
+- AGENTS.md con la regla de subir la versión en cada commit.
+
+## [0.2.0] - 2026-11-07
+
+- Modo compacto, mapa de actividad de 7 × 24 horas y su resumen.
+
+## [0.1.0] - 2026-11-06
+
+- Primera versión: panel lateral de uso, límites y caché.

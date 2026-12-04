@@ -31,6 +31,9 @@ jobs:
           fi
           .github/scripts/check-version.sh "$BASE" "$HEAD_SHA"
 
+      - name: CHANGELOG con la sección de la versión
+        run: .github/scripts/check-changelog.sh
+
       # Versión fija: un validador nuevo no debe romper la CI sin cambios en el repositorio. Súbela a propósito.
       - name: Instalar Claude Code
         run: npm install -g @anthropic-ai/claude-code@2.1.336
@@ -43,3 +46,19 @@ jobs:
 
       - name: Compilar hooks/register.tsx y lo que importa
         run: npx --yes esbuild hooks/register.tsx --bundle --external:claude-code --loader:.tsx=tsx --jsx=preserve --format=esm > /dev/null
+
+  # En cada push a main que pase las comprobaciones, publica la etiqueta y la release de la versión nueva.
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Etiqueta y release de la versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/release.sh
