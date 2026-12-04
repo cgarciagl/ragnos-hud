@@ -1,5 +1,6 @@
 {
   "name": "ragnos-hud",
   "owner": { "name": "Carlos García Trujillo" },
+  "description": "Marketplace de Ragnos HUD, panel lateral cyberpunk para Claude Code con uso, plan, contexto y caché",
   "plugins": [{ "name": "ragnos-hud", "source": "./" }]
 }
