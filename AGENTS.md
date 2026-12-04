@@ -21,3 +21,7 @@ Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.
 - Cada línea del panel debe medir exactamente 30 columnas (`SIDEBAR_W`). Pasa por `clean` todo texto que venga de fuera y no uses emojis como símbolos.
 - `PLAN_PROMPT` y la descripción de la herramienta `plan` ocupan contexto en todas las sesiones: mantenlos breves.
 - Si cambias lo que muestra el panel o cómo se instala, actualiza el `README.md`.
+
+## CI
+
+`.github/workflows/ci.yml` repite estas comprobaciones en cada push a `main` y en cada PR, y falla si algún commit no sube `version`. Puedes comprobarlo antes con `.github/scripts/check-version.sh origin/main`.
