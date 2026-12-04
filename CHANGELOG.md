@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.13.2] - 2026-12-04
+
+- El GIF del README muestra al nuevo Clawd en pixel art, con un mini-Clawd y el salto con confeti.
+
 ## [0.13.1] - 2026-12-04
 
 - Corrige una prueba del ánimo de Clawd: recién terminado el saludo, espera en reposo.
