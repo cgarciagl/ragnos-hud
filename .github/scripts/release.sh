@@ -4,7 +4,27 @@
 set -euo pipefail
 version=$(node -p 'require("./.claude-plugin/plugin.json").version')
 tag="v$version"
-if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+
+# Las versiones anteriores sin etiqueta la reciben en el último commit que las tuvo (sin release).
+existing=$(git ls-remote --tags origin | sed -n 's#.*refs/tags/\([^^]*\)$#\1#p')
+prev=""
+missing=()
+for c in $(git rev-list --reverse HEAD -- .claude-plugin/plugin.json); do
+  v=$(git show "$c:.claude-plugin/plugin.json" | node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      try { process.stdout.write(JSON.parse(s).version || "") } catch { }
+    })')
+  if [ -n "$prev" ] && [ "$v" != "$prev" ] && ! grep -qx "v$prev" <<<"$existing"; then
+    git tag "v$prev" "$(git rev-list -n1 "$c^")"
+    missing+=("v$prev")
+  fi
+  prev=$v
+done
+if [ ${#missing[@]} -gt 0 ]; then
+  git push origin "${missing[@]}"
+fi
+
+if grep -qx "$tag" <<<"$existing"; then
   echo "La etiqueta $tag ya existe: no hay nada que publicar."
   exit 0
 fi
