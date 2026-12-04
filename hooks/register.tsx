@@ -9,6 +9,7 @@ import {
   completeTurn,
   currentModel,
   forgetCache,
+  loadSamples,
   measure,
   recordResponse,
   redraw,
@@ -27,6 +28,7 @@ let refreshTimer: Timer | undefined
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await startSession($)
+    await loadSamples($)
     await $.tool.register(PLAN_SPEC)
     await $.command.register({ name: 'ragnos', description: 'Abre el panel Ragnos HUD: límites de uso, plan y estado de la sesión' })
     void $.ui.open({ id: PANE, title: 'RAGNOS', columns: SIDEBAR_W })
@@ -87,10 +89,12 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     // Las herramientas de la respuesta anterior pueden haber cambiado la rama o los archivos.
     if (e.agentId === undefined) void refreshBranch($, true)
-    const sent = { at: await $.clock.now(), model: await currentModel($) }
+    // El modelo se consulta en paralelo para no retrasar la petición.
+    const at = await $.clock.now()
+    const model = e.agentId === undefined ? currentModel($) : null
     const response = yield* next(e)
     if (e.agentId === undefined && response.usage) {
-      await recordResponse($, e.turnId, response.usage, sent)
+      await recordResponse($, e.turnId, response.usage, { at, model: await model })
     }
     return response
   })
@@ -140,7 +144,6 @@ export const register: Register = on => {
     }
     return ran
   })
-
 
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => renderPane($, e))
 }

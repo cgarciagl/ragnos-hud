@@ -19,6 +19,11 @@ Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.
 - `render.tsx`: dibuja el panel a partir de `readHud`.
 - `config.ts`: medidas, tiempos, colores y símbolos. `plan-tool.ts`: la herramienta `plan` y `PLAN_PROMPT`.
 - `plan.ts` y `usage.ts`: funciones puras del plan, el texto y la proyección de uso.
+- `clawd.ts`: los fotogramas de Clawd, la mascota; funciones puras.
+
+Los atoms (`$.state`) duran la sesión y sobreviven a `/reload-plugins`; lo que deba pasar a otras sesiones va también en `$.store` (como las lecturas del límite de 5 h). Las variables del módulo se reinician al recargar.
+
+`tsconfig.json` extiende `.claude-plugin/types/tsconfig.json`, que no está en git: Claude Code genera esa carpeta al cargar el plugin (por ejemplo con `claude --plugin-dir .`). Hasta entonces, `tsc` no encuentra los tipos y esbuild avisa de que falta el archivo; el aviso no impide compilar.
 
 Claude Code impone dos reglas al repartir el código (si no, rechaza el módulo):
 
@@ -38,3 +43,5 @@ Claude Code impone dos reglas al repartir el código (si no, rechaza el módulo)
 ## CI
 
 `.github/workflows/ci.yml` repite estas comprobaciones en cada push a `main` y en cada PR, y falla si algún commit no sube `version`. Puedes comprobarlo antes con `.github/scripts/check-version.sh origin/main`.
+
+La CI instala una versión fija de Claude Code. Para usar una más nueva, cambia el número en `ci.yml` y comprueba antes que `claude plugin validate .` y `claude plugin test .` pasen con ella.

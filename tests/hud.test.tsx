@@ -4,7 +4,7 @@ import type { Engine } from 'claude-code/testing'
 import { clawdRows } from '../hooks/clawd'
 import type { ClawdMood } from '../hooks/clawd'
 import { clean, planRows, widthOf, wrap } from '../hooks/plan'
-import { addSample, recentPace } from '../hooks/usage'
+import { addSample, recentPace, toSamples } from '../hooks/usage'
 import type { Sample, Step, StepStatus } from '../types'
 
 const WIDTH = 30
@@ -420,9 +420,9 @@ test('la caché muestra cuánto falta para que caduque', async ($, on) => {
     ephemeral_1h_input_tokens: h1,
   })
 
-  // Sin saber la duración no hay cuenta atrás.
+  // Lo escrito sin duración conocida cuenta como 5 minutos, igual que en /cost.
   await step()
-  expect(await cacheLine()).toContain('% ║')
+  expect(await cacheLine()).toContain('% 5m ')
 
   usage = wrote(0, 50)
   await step()
@@ -895,4 +895,64 @@ test('las lecturas del límite se acotan, se interpolan y empiezan de cero en ot
   expect(recentPace(list, limit(20, resetsAt + 300 * MIN), now)).toBe(null)
   expect(addSample(list, { at: now, percent: 30, resetsAt: resetsAt + 300 * MIN }).length).toBe(1)
   expect(addSample(list, { at: now, percent: 1, resetsAt }).length).toBe(1)
+  // Una bajada de un punto, por redondeo, no borra las lecturas.
+  expect(addSample(list, { at: now, percent: (list.at(-1)?.percent ?? 0) - 1, resetsAt }).length).toBeGreaterThan(1)
+  // Lo guardado con otra forma no se usa.
+  expect(toSamples([{ at: 1, percent: 2, resetsAt: 3 }])).toEqual([{ at: 1, percent: 2, resetsAt: 3 }])
+  expect(toSamples([{ at: 1, percent: '2', resetsAt: 3 }])).toBe(null)
+  expect(toSamples('x')).toBe(null)
+})
+
+test('con muy poco alto nada queda fuera del panel y el paso actual sigue visible', async ($, on) => {
+  const { clock, world } = await start($, on)
+  await startTurn($)
+  await publish($, 'Meta', [['Uno', 'done'], ['Dos', 'in_progress'], ['Tres', 'pending']])
+  for (let height = 7; height <= 14; height++) {
+    const rows = await draw($, height)
+    expect(rows.length, `alto ${height}`).toBeLessThanOrEqual(height)
+    expect(has(rows, 'Dos'), `alto ${height}`).toBe(true)
+    expect(has(rows, '5h'), `alto ${height}`).toBe(true)
+  }
+  // Sin plan, la duración del turno tampoco se sale.
+  await publish($, 'Meta', [])
+  world.limits = [
+    { kind: 'five_hour', percentUsed: 75, resetsAt: '2026-11-30T14:00:00Z' },
+    { kind: 'seven_day', percentUsed: 58, resetsAt: '2026-12-03T16:00:00Z' },
+  ]
+  await clock.advance(30_000)
+  for (let height = 9; height <= 12; height++) {
+    expect((await draw($, height)).length, `alto ${height}`).toBeLessThanOrEqual(height)
+  }
+})
+
+test('si no se pueden leer los límites, el panel conserva los últimos', async ($, on) => {
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use' as const, usage: usageOf(1, 1) }
+  })
+  const { clock, world } = await start($, on)
+  Object.defineProperty(world, 'limits', {
+    get() {
+      throw new Error('sin datos')
+    },
+  })
+  await clock.advance(30_000)
+  await startTurn($)
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 }));
+  await clock.settle()
+  expect(has(await draw($), ' 46%')).toBe(true)
+})
+
+test('una sesión nueva usa las lecturas del límite que guardaron las anteriores', async ($, on) => {
+  const resetsAt = Date.parse('2026-11-30T14:30:00Z')
+  // 20 puntos en la última media hora, leídos en otra sesión: quedan 60, o 1 h 30.
+  mock.store(on, { samples: [{ at: NOW - 30 * 60_000, percent: 20, resetsAt }] })
+  await start($, on, { limits: [{ kind: 'five_hour', percentUsed: 40, resetsAt: new Date(resetsAt).toISOString() }] })
+  expect(has(await draw($), '▲ 5h al 100% en ~1h30m')).toBe(true)
+})
+
+test('lo guardado con otra forma no se usa', async ($, on) => {
+  mock.store(on, { samples: [{ at: 'ayer', percent: 20 }] })
+  const { world } = await start($, on)
+  expect(world).toBeDefined()
+  expect(has(await draw($), 'al 100%')).toBe(false)
 })

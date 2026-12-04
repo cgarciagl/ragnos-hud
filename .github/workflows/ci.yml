@@ -31,8 +31,9 @@ jobs:
           fi
           .github/scripts/check-version.sh "$BASE" "$HEAD_SHA"
 
+      # Versión fija: un validador nuevo no debe romper la CI sin cambios en el repositorio. Súbela a propósito.
       - name: Instalar Claude Code
-        run: npm install -g @anthropic-ai/claude-code
+        run: npm install -g @anthropic-ai/claude-code@2.1.336
 
       - name: claude plugin validate
         run: claude plugin validate .

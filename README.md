@@ -3,7 +3,7 @@
 Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra cómo vas con tus límites de uso, en qué está trabajando Claude y el estado de la sesión.
 
 - **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio. Si una ventana ya se reinició y aún no hay datos nuevos, muestra `--`.
-- **Proyección:** si vas a agotar una ventana antes de su reinicio, una línea más lo avisa (`▲ 5h al 100% en ~1h20m`). Es una estimación. La de 5 h usa el ritmo de la última hora o, si hay menos de 30 minutos de lecturas, el ritmo medio de la ventana, y no aparece en los primeros 30 minutos. La de 7 días usa siempre el ritmo medio y no aparece el primer día.
+- **Proyección:** si vas a agotar una ventana antes de su reinicio, una línea más lo avisa (`▲ 5h al 100% en ~1h20m`). Es una estimación. La de 5 h usa el ritmo de la última hora o, si hay menos de 30 minutos de lecturas, el ritmo medio de la ventana, y no aparece en los primeros 30 minutos. Las lecturas se comparten entre sesiones, así que una sesión nueva no empieza de cero. La de 7 días usa siempre el ritmo medio y no aparece el primer día.
 - **Plan:** el objetivo, el progreso y los pasos de la tarea actual. Solo aparece cuando hay un plan.
 - **Duración del turno:** cuánto lleva el turno actual o cuánto duró el último. Está en la cabecera del plan o, si no hay plan, en el separador de debajo de los límites.
 - **Agentes:** cuántos subagentes y compañeros de equipo siguen activos, incluidos los que esperan algo. Solo aparece si hay alguno.
@@ -69,12 +69,12 @@ La nueva versión se carga en la siguiente sesión, o al instante con `/reload-p
 
 El panel se abre solo al empezar una sesión en terminales anchas. Si no aparece, ábrelo con `/ragnos`.
 
-Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (`✓ 6 hechos`, `○ 4 más`). Para dejar sitio al plan, se ocultan primero la caché, luego la rama, el contexto y los agentes, y también se recorta el objetivo. Lo urgente se oculta al final: el contexto desde el 85 % y la caché cuando le queda menos de una quinta parte de su duración.
+Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (`✓ 6 hechos`, `○ 4 más`). Para dejar sitio al plan, se ocultan primero la caché, luego la rama, el contexto y los agentes, y también se recorta el objetivo. Lo urgente se oculta al final: el contexto desde el 85 % y la caché cuando le queda menos de una quinta parte de su duración. Si el panel es muy bajo, se quitan además la barra de progreso del plan, la línea de reinicios, la cabecera de límites y el título, para que nada quede fuera.
 
 ## Limitaciones
 
 - El plan muestra lo que informa Claude: el panel no comprueba que un paso esté bien hecho, y alguna actualización puede llegar tarde.
 - La instrucción y la herramienta ocupan algo de contexto en todas las sesiones, y cada actualización del plan es una llamada más. La instrucción pide a Claude que las envíe junto con otras herramientas, para no hacer peticiones extra, aunque el cierre del plan puede ir solo.
 - La rama y los cambios sin commit usan una función experimental de Claude Code (`$.vcs`). Si cambia o falla, pueden dejar de mostrarse. En un repositorio muy grande, el número de cambios puede tardar en actualizarse.
-- La caducidad de la caché es una estimación: usa la duración que indica Claude Code (5 minutos o 1 hora) y cuenta desde que se envió la última petición. Si no indica la duración, no aparece el tiempo.
+- La caducidad de la caché es una estimación: usa la duración que indica Claude Code (5 minutos o 1 hora) y cuenta desde que se envió la última petición. Si no indica la duración, supone 5 minutos, igual que `/cost`.
 - Las barras de límites solo aparecen cuando Claude Code ya ha recibido esos datos de la API.

@@ -6,6 +6,9 @@ export const MIN_PROJECTION_MS = 30 * 60_000
 const SAMPLE_GAP_MS = 60_000
 // Margen por si la hora de reinicio de una misma ventana varía un poco entre respuestas.
 const SAME_WINDOW_MS = 5 * 60_000
+// Una lectura puede bajar un poco por redondeo sin que empiece otra ventana.
+const DROP_TOLERANCE = 1
+const MAX_SAMPLES = 120
 
 export const resetOf = (l?: Limit) => (l?.resetsAt ? Date.parse(l.resetsAt) : NaN)
 
@@ -15,11 +18,23 @@ const isSameWindow = (a: number, b: number) => Math.abs(a - b) < SAME_WINDOW_MS
 // Si empieza otra ventana, las lecturas anteriores ya no sirven.
 export function addSample(samples: Sample[], next: Sample): Sample[] {
   const last = samples.at(-1)
-  if (!last || !isSameWindow(last.resetsAt, next.resetsAt) || next.percent < last.percent) return [next]
+  if (!last || !isSameWindow(last.resetsAt, next.resetsAt) || next.percent < last.percent - DROP_TOLERANCE) {
+    return [next]
+  }
   const previous = samples.at(-2)
   const isTooClose = previous !== undefined && last.at - previous.at < SAMPLE_GAP_MS
   const all = [...(isTooClose ? samples.slice(0, -1) : samples), next]
   return all.filter((_, i) => i === all.length - 1 || all[i + 1]!.at > next.at - RECENT_MS)
+}
+
+// Las lecturas guardadas en $.store, si tienen la forma esperada; null si no.
+export function toSamples(value: unknown): Sample[] | null {
+  if (!Array.isArray(value)) return null
+  const isNumber = (n: unknown) => typeof n === 'number' && Number.isFinite(n)
+  const list = value.filter(
+    (s): s is Sample => !!s && typeof s === 'object' && isNumber(s.at) && isNumber(s.percent) && isNumber(s.resetsAt),
+  )
+  return list.length === value.length ? list.slice(-MAX_SAMPLES) : null
 }
 
 // Entre dos lecturas se interpola: lo consumido en otra sesión durante una pausa larga no cuenta como reciente.

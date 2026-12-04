@@ -1,6 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Timer, TurnUsage, VcsWorkingCopy } from 'claude-code'
-import type { CacheLife, ContextUse, Limit, Plan, Turn } from '../types'
+import type { CacheLife, ContextUse, Limit, Plan, Sample, Turn } from '../types'
 import {
   ACTIVE_AGENT,
   AGENTS_MS,
@@ -11,7 +11,7 @@ import {
   WAITING_AGENTS_MS,
 } from './config'
 import { clean, isFinished } from './plan'
-import { addSample, resetOf } from './usage'
+import { addSample, resetOf, toSamples } from './usage'
 
 // --- Valores que lee el panel. Cada escritura lo redibuja. ---
 // Claude Code solo acepta read y update en el archivo que define el atom: todo acceso pasa por aquí.
@@ -82,19 +82,37 @@ async function refreshModel($: EngineInterface) {
   await update($, model, () => name)
 }
 
-async function refreshUsage($: EngineInterface) {
-  const { context, rateLimits } = await $.session.usage()
-  await update($, limits, () => rateLimits)
-  await setContext($, context)
-  return rateLimits
+// Si la consulta falla, se conservan los datos anteriores y devuelve null.
+async function refreshUsage($: EngineInterface): Promise<Limit[] | null> {
+  const usage = await $.session.usage().catch(() => null)
+  if (!usage) return null
+  await update($, limits, () => usage.rateLimits)
+  await setContext($, usage.context)
+  return usage.rateLimits
+}
+
+// Las lecturas se guardan también en $.store, que comparten todas las sesiones: el límite es de la cuenta,
+// y así una sesión nueva no empieza la proyección de cero.
+async function storedSamples($: EngineInterface): Promise<Sample[] | null> {
+  return toSamples(await $.store.get('samples').catch(() => undefined))
+}
+
+export async function loadSamples($: EngineInterface) {
+  const stored = await storedSamples($)
+  if (stored?.length) await update($, samples, () => stored)
 }
 
 // Solo tras una respuesta: es cuando los límites están al día.
 async function sampleUsage($: EngineInterface) {
-  const l5 = (await refreshUsage($)).find(l => l.kind === 'five_hour')
+  const l5 = (await refreshUsage($))?.find(l => l.kind === 'five_hour')
   const at = await $.clock.now()
   const resetsAt = resetOf(l5)
-  if (l5 && resetsAt > at) await update($, samples, list => addSample(list, { at, percent: l5.percentUsed, resetsAt }))
+  if (!l5 || !(resetsAt > at)) return
+  const next: Sample = { at, percent: l5.percentUsed, resetsAt }
+  const base = (await storedSamples($)) ?? (await read($, samples))
+  const list = addSample(base, next)
+  await update($, samples, () => list)
+  await $.store.set('samples', list).catch(() => undefined)
 }
 
 // Sin rama (detached HEAD) se muestra el commit. Fuera de un repositorio, o si falla, nada.
@@ -115,9 +133,13 @@ async function refreshChanges($: EngineInterface, copy: VcsWorkingCopy | null, c
     return
   }
   isCheckingChanges = true
-  const status = copy && (await $.vcs.status({ path: copy.root, vcs: copy.vcs }).catch(() => null))
-  await update($, changes, () => status?.changes?.length ?? null)
-  isCheckingChanges = false
+  try {
+    const status = copy && (await $.vcs.status({ path: copy.root, vcs: copy.vcs }).catch(() => null))
+    await update($, changes, () => status?.changes?.length ?? null)
+  } finally {
+    // Si algo falla a medias, la siguiente consulta no debe quedar bloqueada para siempre.
+    isCheckingChanges = false
+  }
   const queued = queuedCheck
   queuedCheck = undefined
   if (queued) await refreshChanges($, queued.copy, false)
@@ -160,10 +182,12 @@ function inputOf(usage: TurnUsage) {
   return { cached, sent: usage.input_tokens + cached + usage.cache_creation_input_tokens }
 }
 
-// Si escribió con las dos duraciones, cuenta la más corta. Si solo leyó, sigue la de la última escritura.
+// Si escribió con las dos duraciones, cuenta la más corta. Lo escrito sin duración conocida cuenta como 5 min,
+// igual que en /cost. Si solo leyó, sigue la de la última escritura.
 async function renewCache($: EngineInterface, usage: TurnUsage, sent: { at: number; model: string | null }) {
-  if (usage.cache_read_input_tokens + usage.cache_creation_input_tokens === 0) return
-  const written = usage.ephemeral_5m_input_tokens ? CACHE_5M : usage.ephemeral_1h_input_tokens ? CACHE_1H : undefined
+  const created = usage.cache_creation_input_tokens
+  if (usage.cache_read_input_tokens + created === 0) return
+  const written = created > (usage.ephemeral_1h_input_tokens ?? 0) ? CACHE_5M : created > 0 ? CACHE_1H : undefined
   await update($, cacheLife, (last): CacheLife | null => {
     const ttlMs = written ?? last?.ttlMs
     return ttlMs === undefined ? null : { ...sent, ttlMs }

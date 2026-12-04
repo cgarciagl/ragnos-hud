@@ -130,16 +130,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     { label: '7d', ms: exhaustedIn(l7, now, { windowMs: D7, minElapsedMs: D1, pace: null }) },
   ]
   const limitsHead = '┣━┫ LÍMITES ┣'
-  const limitsSection = [
-    <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.accent, { bold: true })}</Box>,
-    ...(l5 ? [rateGauge('5h', l5, H5)] : []),
-    ...(l7 ? [rateGauge('7d', l7, D7)] : []),
+  const limitsHeadLine = (
+    <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.accent, { bold: true })}</Box>
+  )
+  const resetLine =
     l5 || l7
       ? hot([
           T('↻ ', C.accent, { bold: true }),
           T(`5h ${resetIn(l5)} · 7d ${resetIn(l7)}`.padEnd(INNER - 2), C.label),
         ])
-      : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint)),
+      : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint))
+  const limitsSection = [
+    limitsHeadLine,
+    ...(l5 ? [rateGauge('5h', l5, H5)] : []),
+    ...(l7 ? [rateGauge('7d', l7, D7)] : []),
+    resetLine,
     ...exhausted.flatMap(({ label, ms }) =>
       ms === null ? [] : [hot(T(`▲ ${label} al 100% en ~${dur(ms)}`.padEnd(INNER), C.warn, { bold: true }))],
     ),
@@ -230,21 +235,29 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   }
   const turnMs = lastTurn && (lastTurn.durationMs ?? now - lastTurn.startedAt)
   const time = turnMs === null ? '' : ` ${turnTime(turnMs)} `
-  // `room`: filas disponibles para toda la sección. Si faltan, primero se recorta el objetivo.
+  // `room`: filas disponibles para toda la sección. Si faltan, primero se recorta el objetivo, luego la barra
+  // de progreso y por último el separador: el paso actual siempre se ve.
   const planSection = ({ goal, steps }: Plan, room: number) => {
     const done = steps.filter(s => s.status === 'done').length
     const count = ` ${done}/${steps.length}`
     const isDone = done === steps.length
     const goalLines = room >= 10 ? 2 : room >= 6 ? 1 : 0
     const goalRows = wrap(goal, INNER, goalLines).map(line => edge(T(padTo(line, INNER), C.text, { bold: true })))
+    const head = room >= 2 ? [rule('PLAN', time)] : []
+    const progress =
+      room >= 3
+        ? [
+            edge([
+              ...bar(done / steps.length, INNER - count.length, isDone ? C.ok : C.accent),
+              T(count, isDone ? C.ok : C.text, { bold: true }),
+            ]),
+          ]
+        : []
     return [
-      rule('PLAN', time),
+      ...head,
       ...goalRows,
-      edge([
-        ...bar(done / steps.length, INNER - count.length, isDone ? C.ok : C.accent),
-        T(count, isDone ? C.ok : C.text, { bold: true }),
-      ]),
-      ...planRows(steps, INNER - 2, room - 2 - goalRows.length).flatMap(planRow),
+      ...progress,
+      ...planRows(steps, INNER - 2, room - head.length - progress.length - goalRows.length).flatMap(planRow),
     ]
   }
 
@@ -255,10 +268,16 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // El orden en pantalla es fijo, aunque cambie la prioridad.
   const shown = [agentsLine, contextLine, cacheLine, branchLine].filter(row => kept.includes(row))
   // La duración va en la cabecera del plan o, si no hay plan, en el separador del pie.
-  const hasFooter = shown.length > 0 || (!currentPlan && time !== '')
+  const hasFooter = room > 0 && (shown.length > 0 || (!currentPlan && time !== ''))
   const footer = hasFooter ? [rule('', currentPlan ? '' : time), ...shown] : []
   const left = Math.floor((INNER - HEADER.length) / 2)
-  const planLines = currentPlan ? planSection(currentPlan, room - footer.length) : []
+  const headerLine = edge(T((' '.repeat(left) + HEADER).padEnd(INNER), C.accent, { bold: true }))
+  // Con muy poco alto, estas filas ceden su sitio, en este orden, para que nada quede fuera del panel.
+  const optional = [resetLine, limitsHeadLine, headerLine]
+  const PLAN_MIN = 3
+  const planRoom = room - footer.length
+  const lent = currentPlan && bodyRows > 0 ? Math.min(optional.length, Math.max(0, PLAN_MIN - planRoom)) : 0
+  const planLines = currentPlan ? planSection(currentPlan, planRoom + lent) : []
 
   // Clawd solo sale si sobra alto conocido para él y una fila de aire encima. Camina sobre el
   // separador del pie, o sobre el marco si no hay pie, para que la rama siga en el último renglón.
@@ -278,12 +297,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     bodyRows > 0 && spare >= CLAWD_ROWS + 1
       ? [edge(T(' '.repeat(INNER), C.text)), ...clawdRows(mood, t, INNER).map(clawdLine)]
       : []
+  const total = 3 + limitsSection.length + planLines.length + clawd.length + footer.length
+  const dropped = bodyRows > 0 ? optional.slice(0, Math.max(0, total - bodyRows)) : []
+  const keep = (row: (typeof optional)[number]) => !dropped.includes(row)
 
   return (
     <Box flexDirection="column" width={W} flexShrink={0} flexGrow={0}>
       {frame('╔', '╗')}
-      {edge(T((' '.repeat(left) + HEADER).padEnd(INNER), C.accent, { bold: true }))}
-      {limitsSection}
+      {[headerLine, ...limitsSection].filter(keep)}
       {planLines}
       {clawd}
       {footer}
