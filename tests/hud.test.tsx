@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, AgentStatus, On, TurnUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
-import { clawdMood, clawdRows, PARTY_MS } from '../hooks/clawd'
+import { CLAWD_ROWS, clawdCells, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
 import type { ClawdMood } from '../hooks/clawd'
 import { clean, planRows, widthOf, wrap } from '../hooks/plan'
 import { addSample, recentPace, toSamples } from '../hooks/usage'
@@ -616,52 +616,64 @@ test('emojis, saltos de línea, acentos y caracteres anchos no descuadran el mar
   expect(has(rows, ' 1/3')).toBe(true)
 })
 
-test('Clawd aparece solo si sobra alto, camina durante el turno y celebra el plan terminado', async ($, on) => {
-  const { clock } = await start($, on)
-  const IDLE = '▐▛███▜▌'
-  const sprite = (rows: string[]) => rows.filter(r => /[▘▝▛▜▐▌█]/.test(r) && !r.includes('%')).join('\n')
+// Filas del panel que son de Clawd: llevan bloques pero no son barras ni marcos.
+const sprite = (rows: string[]) => rows.filter(r => /[▀▄▌▐▖▗▘▝▛▜▙▟▚▞]/.test(r) && !/[%░═]/.test(r)).join('\n')
 
-  // Sin turno, quieto y centrado, con una fila libre encima; solo si cabe.
-  let rows = await draw($)
-  expect(has(rows, IDLE)).toBe(true)
-  const at = rows.findIndex(r => r.includes(IDLE))
-  expect(rows[at - 1]).toBe(`║${' '.repeat(28)}║`)
-  expect(has(await draw($, 10), IDLE)).toBe(false)
+// Los colores de los textos del panel.
+async function colors($: Engine) {
+  const ui = await $.ui.mount({
+    plugin: 'ragnos-hud',
+    component: 'Pane',
+    requestId: 'ragnos-hud',
+    surface: 'terminal',
+    props: { title: 'RAGNOS', isFocused: false, bodyColumns: WIDTH, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  })
+  const found = new Set((await ui.findAll({ type: 'Text' })).flatMap(t => [t.props.color, t.props.backgroundColor]))
+  await ui.unmount()
+  return found
+}
+
+test('Clawd aparece solo si sobra alto, camina durante el turno y salta al terminarlo', async ($, on) => {
+  const { clock } = await start($, on)
+  // Recién empezada la sesión, entra y saluda; solo si cabe.
+  expect(sprite(await draw($))).not.toBe('')
+  expect(sprite(await draw($, 10))).toBe('')
   for (let height = 8; height <= 40; height++) {
     expect((await draw($, height)).length, `alto ${height}`).toBeLessThanOrEqual(height)
   }
+  expect((await colors($)).has('clawd_body')).toBe(true)
 
-  // Durante el turno camina: cambia de sitio con cada redibujado y mira hacia donde va.
+  // Durante el turno camina: cambia de sitio con el tiempo.
   await startTurn($)
   const first = sprite(await draw($))
-  expect(first).toContain('▐█▛██▛▌')
   await clock.advance(1000)
-  const second = sprite(await draw($))
-  expect(second).not.toBe(first)
+  expect(sprite(await draw($))).not.toBe(first)
 
-  // Al acabar el turno salta unos segundos: agachado y en el aire, entre destellos.
+  // Al acabar el turno salta entre destellos; luego, con el plan terminado, celebra.
   await publish($, 'Meta', [['Uno', 'done']])
   await endTurn($)
-  const jumps = new Set<string>()
-  for (let i = 0; i < 4; i++) {
-    jumps.add(sprite(await draw($)))
-    await clock.advance(500)
+  const seen = new Set<string>()
+  let sparkles = false
+  for (let i = 0; i < 8; i++) {
+    const rows = await draw($)
+    seen.add(sprite(rows))
+    sparkles ||= rows.join('').includes('✦')
+    await clock.advance(125)
   }
-  expect(jumps.size).toBe(2)
-  expect([...jumps].some(j => j.includes('▗▐▛███▜▌▖') && j.includes('✦'))).toBe(true)
-  // Luego, con el plan terminado, celebra con los brazos arriba.
+  expect(seen.size).toBeGreaterThan(2)
+  expect(sparkles).toBe(true)
   await clock.advance(PARTY_MS)
-  rows = await draw($)
-  expect(has(rows, '▗▐▛███▜▌▖')).toBe(true)
-  // Sigue por encima del pie: la rama y el resto no se mueven.
-  expect(rows.findIndex(r => r.includes('▗▐▛'))).toBeLessThan(rows.findIndex(r => r.includes('caché')))
+  const rows = await draw($)
+  expect(sprite(rows)).not.toBe('')
+  // Sigue por encima del pie: la caché y el resto no se mueven.
+  expect(rows.findIndex(r => sprite([r]) !== '')).toBeLessThan(rows.findIndex(r => r.includes('caché')))
 })
 
 test('con clawd desactivado, Clawd no aparece aunque sobre alto', { options: { clawd: false } }, async ($, on) => {
   await start($, on)
-  expect(has(await draw($), '▐▛███▜▌')).toBe(false)
+  expect(sprite(await draw($))).toBe('')
   await startTurn($)
-  expect((await draw($)).some(r => /[▘▝▛▜▐▌]/.test(r))).toBe(false)
+  expect(sprite(await draw($))).toBe('')
 })
 
 test('la paleta sobria quita el acento del marco y los títulos', { options: { palette: 'sobria' } }, async ($, on) => {
@@ -698,28 +710,37 @@ test('por defecto, el panel se abre al empezar y usa la paleta neón', async ($,
 })
 
 test('cada fotograma de Clawd mide justo el ancho pedido', () => {
-  const moods: ClawdMood[] = ['work', 'party', 'cheer', 'nervous', 'sleep', 'idle']
-  for (const width of [9, 10, 12, 26])
+  const moods: ClawdMood[] = ['greet', 'work', 'party', 'cheer', 'nervous', 'sleep', 'play', 'idle']
+  const state = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: 1000, sinceStartMs: 0, agents: 3 }
+  for (const cols of [9, 10, 12, 26])
     for (const mood of moods)
-      for (let t = 0; t < 60; t++) {
-        const rows = clawdRows(mood, t, width)
-        expect(rows.length).toBe(3)
-        for (const row of rows) expect(widthOf(row), `${mood} ${width} ${t}`).toBe(width)
+      for (let now = 0; now < 21_000; now += 125) {
+        const rows = clawdText(clawdCells(mood, { ...state, sinceTurnMs: now % PARTY_MS, sinceStartMs: now }, now, cols))
+        expect(rows.length).toBe(CLAWD_ROWS)
+        for (const row of rows) expect(widthOf(row), `${mood} ${cols} ${now}`).toBe(cols)
       }
-  // Va de un borde al otro y vuelve.
-  const xs = Array.from({ length: 34 }, (_, t) => clawdRows('work', t, 26)[1]!.indexOf('▝'))
-  expect(Math.min(...xs)).toBe(0)
-  expect(Math.max(...xs)).toBe(17)
-  expect(xs[33]).toBe(1)
-  // Tras la vuelta se para a teclear, con la burbuja.
-  const typing = Array.from({ length: 10 }, (_, k) => clawdRows('work', 34 + k, 26))
-  expect(typing.every(rows => rows[0]!.includes('(.'))).toBe(true)
-  expect(new Set(typing.map(rows => rows[1])).size).toBe(2)
+})
+
+test('Clawd va y viene, se para a teclear y lo siguen los subagentes', () => {
+  const state = { isBusy: true, isPlanDone: false, usage: 40, sinceTurnMs: null, sinceStartMs: 600_000 }
+  const at = (now: number, agents = 0) => clawdText(clawdCells('work', { ...state, agents }, now, 26)).join('\n')
+  // Recorre 34 píxeles de ida y otros tantos de vuelta, a 125 ms por píxel; después teclea.
+  const left = (text: string) => Math.min(...text.split('\n').map(r => r.search(/\S/)).filter(i => i >= 0))
+  expect(left(at(0))).toBe(0)
+  expect(left(at(4250))).toBe(17)
+  expect(at(9000)).toContain('(.')
+  // Los mini-Clawds van detrás.
+  const cells = clawdCells('work', { ...state, agents: 2 }, 3000, 26).flat()
+  expect(cells.some(c => c.fg === 'mini')).toBe(true)
+  expect(clawdCells('work', state, 3000, 26).flat().some(c => c.fg === 'mini')).toBe(false)
 })
 
 test('el ánimo de Clawd sigue al turno, al plan y al uso', () => {
-  const base = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: null }
+  const base = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: 60_000, sinceStartMs: 600_000 }
   expect(clawdMood(base)).toBe('idle')
+  expect(clawdMood({ ...base, sinceTurnMs: null, sinceStartMs: 0 })).toBe('greet')
+  expect(clawdMood({ ...base, sinceTurnMs: null, sinceStartMs: GREET_MS })).toBe('play')
+  expect(clawdMood({ ...base, sinceTurnMs: PLAY_AFTER_MS })).toBe('play')
   expect(clawdMood({ ...base, isBusy: true })).toBe('work')
   expect(clawdMood({ ...base, isPlanDone: true })).toBe('cheer')
   expect(clawdMood({ ...base, sinceTurnMs: 0 })).toBe('party')
@@ -737,30 +758,38 @@ test('Clawd suda con el uso alto y se duerme al llegar al límite', async ($, on
   const { clock, world } = await start($, on, {
     limits: [{ kind: 'five_hour', percentUsed: 86, resetsAt: '2026-11-30T14:10:00Z' }, LIMITS[1]!],
   })
-  const fx = async () => {
+  // Lo que se ve durante 3 s: caracteres y colores.
+  const watch = async () => {
     const seen = new Set<string>()
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 24; i++) {
       for (const ch of (await draw($)).join('')) seen.add(ch)
-      await clock.advance(1000)
+      for (const color of await colors($)) seen.add(String(color))
+      await clock.advance(125)
     }
     return seen
   }
-  let seen = await fx()
-  expect(seen.has(',')).toBe(true)
+  let seen = await watch()
+  expect(seen.has('suggestion')).toBe(true)
   expect(seen.has('z')).toBe(false)
 
   world.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: '2026-11-30T14:10:00Z' }, LIMITS[1]!]
   await clock.advance(30_000)
-  seen = await fx()
+  seen = await watch()
   expect(seen.has('z')).toBe(true)
-  expect(has(await draw($), '▐█████▌')).toBe(true)
+  expect(seen.has('suggestion')).toBe(false)
 
   // Un límite que ya se reinició no cuenta.
   world.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: '2026-11-30T11:00:00Z' }, LIMITS[1]!]
   await clock.advance(30_000)
-  seen = await fx()
+  seen = await watch()
   expect(seen.has('z')).toBe(false)
-  expect(seen.has(',')).toBe(false)
+  expect(seen.has('suggestion')).toBe(false)
+})
+
+test('con la paleta sobria, Clawd no usa colores de acento', { options: { palette: 'sobria' } }, async ($, on) => {
+  await start($, on, { agents: ['running'] })
+  const found = await colors($)
+  for (const color of ['clawd_body', 'clawd_background', 'claudeShimmer', 'suggestion']) expect(found.has(color)).toBe(false)
 })
 
 test('wrap y clean respetan el ancho', () => {
@@ -938,7 +967,7 @@ test('el panel solo se redibuja cada 500 ms si hay un paso en curso', { options:
   expect(await redrawsIn(4000)).toBe(0)
 })
 
-test('con Clawd, el panel se redibuja cada segundo en reposo y más seguido mientras salta', async ($, on) => {
+test('con Clawd a la vista, el panel se redibuja a su ritmo, y cada segundo si no se ve', async ($, on) => {
   let redraws = 0
   on('state.set', (_, e, next) => {
     if (e.key === 'tick') redraws++
@@ -950,11 +979,17 @@ test('con Clawd, el panel se redibuja cada segundo en reposo y más seguido mien
     await clock.advance(ms)
     return redraws - before
   }
+  // Sin dibujar el panel (cerrado), una vez por segundo.
   expect(await redrawsIn(4000)).toBe(4)
-  await startTurn($)
-  expect(await redrawsIn(4000)).toBe(4)
-  await endTurn($)
-  expect(await redrawsIn(PARTY_MS)).toBe(8)
+  // Mientras se dibuja, a 8 cuadros por segundo.
+  const before = redraws
+  for (let i = 0; i < 24; i++) {
+    await draw($)
+    await clock.advance(125)
+  }
+  expect(redraws - before).toBeGreaterThanOrEqual(9)
+  // Al dejar de dibujarse, vuelve a una vez por segundo.
+  await clock.advance(1000)
   expect(await redrawsIn(4000)).toBe(4)
 })
 

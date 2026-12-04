@@ -12,7 +12,6 @@ import {
   SECOND_MS,
   WAITING_AGENTS_MS,
 } from './config'
-import { PARTY_MS } from './clawd'
 import { hudOptions } from './options'
 import { clean, isFinished } from './plan'
 import { addSample, resetOf, toSamples } from './usage'
@@ -64,8 +63,10 @@ async function pulseLoop($: EngineInterface, pulse: Pulse, run: number) {
 async function runPulse($: EngineInterface, job: PulseJob) {
   if (job === 'agents') return refreshAgents($)
   if (job === 'redraw') {
+    // Si el panel no se dibujó desde el último redibujado (está cerrado), Clawd ya no pide ritmo.
+    if (!clawdFrame.seen) clawdFrame.ms = null
+    clawdFrame.seen = false
     redraw($)
-    // Al acabar el salto de Clawd, el ritmo baja.
     return syncRedraw($)
   }
   // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
@@ -80,8 +81,18 @@ const agentsPulse: Pulse = { job: 'agents', ms: null, run: 0 }
 let isCheckingChanges = false
 // Consulta de cambios pedida mientras había otra en marcha.
 let queuedCheck: { copy: VcsWorkingCopy | null } | undefined
-// Cuándo terminó el último turno de la conversación principal, para el salto de Clawd.
+// Cuándo empezó la sesión y terminó el último turno de la conversación principal, para Clawd.
+let sessionStartedAt: number | null = null
 let turnEndedAt: number | null = null
+// Cada cuánto pide redibujarse Clawd mientras se ve (lo anota el panel al dibujarlo), y si se dibujó desde el
+// último redibujado.
+const clawdFrame: { ms: number | null; seen: boolean } = { ms: null, seen: false }
+
+// La llama el panel cada vez que dibuja: sin $, porque solo anota el ritmo para el siguiente redibujado.
+export function noteClawd(ms: number | null) {
+  clawdFrame.ms = ms
+  clawdFrame.seen = true
+}
 // Entrada acumulada de las respuestas del turno en curso.
 let turnInput = { turnId: '', cached: 0, sent: 0 }
 
@@ -202,21 +213,15 @@ export function refreshAll($: EngineInterface) {
 }
 
 // Durante un turno, el panel se redibuja cada segundo por la duración, o más seguido si hay un paso
-// parpadeando. Fuera del turno solo anima a Clawd, si está activado: más seguido mientras salta.
+// parpadeando. Mientras Clawd se ve, al ritmo que pide su animación; si está activado pero no se ve, cada
+// segundo, para notar cuándo vuelve a tener sitio.
 export async function syncRedraw($: EngineInterface) {
   const isWorking = await read($, busy)
   const current = await read($, plan)
   const isBlinking = current?.steps.some(s => s.status === 'in_progress')
-  const isParty = (await sinceTurnEnd($)) !== null
-  const resting = hudOptions().clawd ? (isParty ? BLINK_MS : IDLE_MS) : null
-  setPulse($, redrawPulse, isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : resting)
-}
-
-// Tiempo desde que acabó el último turno, mientras dura el salto de Clawd; si no, null.
-async function sinceTurnEnd($: EngineInterface) {
-  if (turnEndedAt === null) return null
-  const ms = (await $.clock.now()) - turnEndedAt
-  return ms < PARTY_MS ? ms : null
+  const base = isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : hudOptions().clawd ? IDLE_MS : null
+  const ms = clawdFrame.ms === null ? base : Math.min(base ?? Infinity, clawdFrame.ms)
+  setPulse($, redrawPulse, ms)
 }
 
 export async function changePlan($: EngineInterface, change: (current: Plan | null) => Plan | null) {
@@ -251,6 +256,7 @@ async function showCache($: EngineInterface, { cached, sent }: { cached: number;
 export async function startSession($: EngineInterface) {
   await update($, busy, () => false)
   await update($, turn, last => (last?.durationMs === undefined ? null : last))
+  sessionStartedAt = await $.clock.now()
   await syncRedraw($)
 }
 
@@ -322,6 +328,16 @@ export async function readHud($: EngineInterface) {
     lastTurn: await read($, turn),
     isBusy: await read($, busy),
     t: await read($, tick),
-    sinceTurnMs: await sinceTurnEnd($),
+    ...(await clawdClock($)),
+  }
+}
+
+// Para Clawd: cuánto hace que acabó el último turno (null si aún no hubo) y que empezó la sesión. Tras recargar
+// el módulo no se sabe cuándo empezó: cuenta como hace mucho, para que no vuelva a saludar.
+async function clawdClock($: EngineInterface) {
+  const now = await $.clock.now()
+  return {
+    sinceTurnMs: turnEndedAt === null ? null : now - turnEndedAt,
+    sinceStartMs: sessionStartedAt === null ? Infinity : now - sessionStartedAt,
   }
 }

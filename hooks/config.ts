@@ -1,4 +1,5 @@
 import type { AgentStatus, Color } from 'claude-code'
+import type { Ink } from './clawd'
 
 export const PANE = 'ragnos-hud'
 export const SIDEBAR_W = 30
@@ -8,7 +9,8 @@ export const D1 = 24 * 3600_000
 export const D7 = 7 * D1
 export const REFRESH_MS = 30_000
 export const BLINK_MS = 500
-// Ritmo de Clawd cuando Claude no trabaja: basta para que parpadee y mire alrededor.
+// Ritmo mínimo del panel en reposo con Clawd activado: basta para notar que vuelve a tener sitio. Mientras se
+// ve, va más rápido (ver `frameMs` en clawd.ts).
 export const IDLE_MS = 1000
 export const SECOND_MS = 1000
 export const AGENTS_MS = 2000
@@ -32,14 +34,33 @@ const NEON = {
   ok: 'success',
   warn: 'warning',
   bad: 'error',
-  // Destellos de Clawd.
-  fx: 'warning',
 } as const satisfies Record<string, Color>
-const SOBER = { ...NEON, frame: 'subtle', accent: 'text', hot: 'inactive', ok: 'inactive', fx: 'inactive' } as const satisfies Record<string, Color>
+const SOBER = { ...NEON, frame: 'subtle', accent: 'text', hot: 'inactive', ok: 'inactive' } as const satisfies Record<string, Color>
 export type Colors = { [K in keyof typeof NEON]: Color }
-export const PALETTES: Record<Palette, { colors: Colors; header: string }> = {
-  neon: { colors: NEON, header: '▓▒░ RAGNOS HUD ░▒▓' },
-  sobria: { colors: SOBER, header: 'RAGNOS HUD' },
+// Colores de Clawd. Con la paleta sobria los ojos son huecos: con el tema claro, el cuerpo es negro como ellos.
+const NEON_INK: Record<Ink, Color | null> = {
+  body: 'clawd_body',
+  shine: 'claudeShimmer',
+  eye: 'clawd_background',
+  spark: 'warning',
+  sweat: 'suggestion',
+  ball: 'suggestion',
+  mini: 'claudeShimmer',
+  fx: 'inactive',
+}
+const SOBER_INK: Record<Ink, Color | null> = {
+  ...NEON_INK,
+  body: 'text',
+  shine: 'inactive',
+  eye: null,
+  spark: 'inactive',
+  sweat: 'inactive',
+  ball: 'inactive',
+  mini: 'inactive',
+}
+export const PALETTES: Record<Palette, { colors: Colors; header: string; ink: Record<Ink, Color | null> }> = {
+  neon: { colors: NEON, header: '▓▒░ RAGNOS HUD ░▒▓', ink: NEON_INK },
+  sobria: { colors: SOBER, header: 'RAGNOS HUD', ink: SOBER_INK },
 }
 
 // Sin emojis (▶, ⏸): algunas terminales los dibujan a doble ancho y descuadran el marco.

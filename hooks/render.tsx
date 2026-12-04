@@ -1,11 +1,12 @@
 import type { Color, EngineInterface, RenderInput } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
-import { ACTIVE, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
-import { CLAWD_ROWS, clawdMood, clawdRows, isBody, isSparkle } from './clawd'
+import { ACTIVE, BLINK_MS, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
+import { CLAWD_ROWS, clawdCells, clawdMood, frameMs } from './clawd'
+import type { Cell } from './clawd'
 import { hudOptions } from './options'
 import { isFinished, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
-import { readHud } from './state'
+import { noteClawd, readHud } from './state'
 import { exhaustedIn, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
 
 // Duración corta: 3d04h, 2h05m o 7m.
@@ -39,11 +40,12 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     isBusy,
     t,
     sinceTurnMs,
+    sinceStartMs,
   } = await readHud($)
   const now = await $.clock.now()
   const W = SIDEBAR_W
   const options = hudOptions()
-  const { colors: C, header: HEADER } = PALETTES[options.palette]
+  const { colors: C, header: HEADER, ink: INK } = PALETTES[options.palette]
 
   const T = (txt: string, color: Color, o: { bold?: boolean } = {}) => (
     <Text color={color} bold={o.bold}>
@@ -221,7 +223,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     if (status === 'done') return { mark: MARK.done, markColor: C.ok, color: C.label, bold: false }
     if (status === 'pending') return { mark: MARK.pending, markColor: C.label, color: C.text, bold: false }
     return isBusy
-      ? { mark: ACTIVE[t % ACTIVE.length]!, markColor: C.accent, color: C.text, bold: true }
+      ? { mark: ACTIVE[Math.floor(now / BLINK_MS) % ACTIVE.length]!, markColor: C.accent, color: C.text, bold: true }
       : { mark: PAUSED, markColor: C.warn, color: C.text, bold: true }
   }
   const planRow = (row: PlanRow) => {
@@ -282,33 +284,44 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const lent = currentPlan && bodyRows > 0 ? Math.min(optional.length, Math.max(0, PLAN_MIN - planRoom)) : 0
   const planLines = currentPlan ? planSection(currentPlan, planRoom + lent) : []
 
-  // Clawd solo sale si sobra alto conocido para él y una fila de aire encima. Camina sobre el
-  // separador del pie, o sobre el marco si no hay pie, para que la rama siga en el último renglón.
+  // Clawd solo sale si sobra alto conocido para él; su fila de arriba es el aire para saltos y destellos.
+  // Camina sobre el separador del pie, o sobre el marco si no hay pie, para que la rama siga en el último renglón.
   const spare = room - planLines.length - footer.length
   // Reacciona al mayor uso de los límites vigentes: nervioso desde el 80 % y dormido al llegar al 100 %.
   const usage = Math.max(-1, ...[l5, l7].flatMap(l => (l && !(resetOf(l) <= now) ? [l.percentUsed] : [])))
-  const mood = clawdMood({
+  const clawdState = {
     isBusy,
     isPlanDone: !!currentPlan && isFinished(currentPlan),
     usage: usage < 0 ? null : usage,
     sinceTurnMs,
-  })
-  // Dormido se ve apagado. Los destellos van en su color y la burbuja, el sudor y las zetas, en gris.
-  const bodyColor = mood === 'sleep' ? C.label : C.accent
-  const clawdLine = (row: string) => {
-    const runs: { text: string; color: Color }[] = []
-    for (const ch of row) {
-      const color = isBody(ch) ? bodyColor : isSparkle(ch) ? C.fx : C.label
-      const last = runs.at(-1)
-      if (last?.color === color) last.text += ch
-      else runs.push({ text: ch, color })
-    }
-    return edge(runs.map(({ text, color }) => T(text, color)))
+    sinceStartMs,
+    agents: agentCount,
   }
-  const clawd =
-    options.clawd && bodyRows > 0 && spare >= CLAWD_ROWS + 1
-      ? [edge(T(' '.repeat(INNER), C.text)), ...clawdRows(mood, t, INNER).map(clawdLine)]
-      : []
+  const mood = clawdMood(clawdState)
+  // Dormido se ve apagado.
+  const inkColor = (ink: Cell['fg']) => (ink === null ? null : mood === 'sleep' && ink === 'body' ? C.label : INK[ink])
+  // Las celdas seguidas con los mismos colores van en un solo Text.
+  const clawdLine = (row: Cell[]) => {
+    const runs: { text: string; color: Color | null; bg: Color | null }[] = []
+    for (const cell of row) {
+      const color = inkColor(cell.fg)
+      const bg = cell.ch === ' ' ? null : inkColor(cell.bg)
+      const last = runs.at(-1)
+      if (last && last.color === color && last.bg === bg) last.text += cell.ch
+      else runs.push({ text: cell.ch, color, bg })
+    }
+    return edge(
+      runs.map(({ text, color, bg }) => (
+        <Text color={color ?? C.label} backgroundColor={bg ?? undefined}>
+          {text}
+        </Text>
+      )),
+    )
+  }
+  const isClawdShown = options.clawd && bodyRows > 0 && spare >= CLAWD_ROWS
+  const clawd = isClawdShown ? clawdCells(mood, clawdState, now, INNER).map(clawdLine) : []
+  // El ritmo de redibujado sigue a la animación solo mientras Clawd se ve.
+  noteClawd(isClawdShown ? frameMs(mood) : null)
   const total = 3 + limitsSection.length + planLines.length + clawd.length + footer.length
   const dropped = bodyRows > 0 ? optional.slice(0, Math.max(0, total - bodyRows)) : []
   const keep = (row: (typeof optional)[number]) => !dropped.includes(row)

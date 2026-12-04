@@ -2,6 +2,12 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.13.0] - 2026-12-04
+
+- Clawd se dibuja como pixel art a color, con el doble de detalle, y se anima a 5-8 cuadros por segundo mientras se ve. Las animaciones van por tiempo, así que su velocidad no depende del ritmo del panel.
+- Animaciones nuevas: saluda al empezar la sesión, le siguen mini-Clawds mientras hay subagentes, lanza confeti al terminar el turno, se mece al terminar el plan, da saltitos en reposo y bota una pelota tras un rato sin turnos.
+- Si el panel está cerrado o Clawd no cabe, el panel no se redibuja más de una vez por segundo.
+
 ## [0.12.0] - 2026-12-04
 
 - Clawd reacciona a la sesión: teclea con una burbuja mientras Claude trabaja, salta al terminar cada turno, suda si un límite pasa del 80 %, se duerme si llega al 100 % y, en reposo, parpadea, mira alrededor y se estira.

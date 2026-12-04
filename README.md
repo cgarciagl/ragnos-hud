@@ -12,18 +12,21 @@ Panel lateral para Claude Code, con estética cyberpunk y los colores del tema a
 - **Contexto (`ctx`):** el % de la ventana de contexto en uso y cuántos tokens creció en el turno actual o en el último (`42% +12k`). Si creció menos de unos 500 tokens, no aparece el dato; si se compacta, se cuenta desde el valor más bajo. Pasa a color de aviso al 70 % y de error al 85 %. Aparece en cuanto Claude Code informa del contexto en uso y se actualiza con cada respuesta y cada 30 segundos.
 - **Caché:** una barra con el % de la entrada del turno actual (o del último) que se leyó de la caché. Aparece con la primera respuesta de Claude y se actualiza con cada una. A la derecha, cuánto falta para que caduque (`48m`) o `exp.` si ya caducó: entonces, el siguiente mensaje probablemente tendrá que procesar otra vez todo el contexto. Si cambias de modelo, pone `mod.`, porque la caché solo sirve para el modelo que la creó; puede tardar hasta 30 segundos en aparecer, y si vuelves al modelo anterior antes de que caduque, reaparece el tiempo. El tiempo se quita al compactar la conversación, hasta la siguiente respuesta.
 - **Rama:** en el último renglón, la rama de git de la carpeta de la sesión, o el commit (`@23d63db`) si no hay ninguna activa, y cuántos archivos tienen cambios sin commit (`main ±3`). Una carpeta nueva cuenta como un solo cambio, y un archivo renombrado, como dos. Sin número no hay cambios, y `±?` significa que no se pudo saber. Se actualiza cada 30 segundos, cada vez que Claude consulta al modelo y al acabar el turno. Fuera de un repositorio no aparece.
-- **Clawd:** si sobra alto en el panel, aparece la mascota de Claude Code encima del pie, y reacciona a lo que pasa en la sesión:
+- **Clawd:** si sobra alto en el panel, aparece la mascota de Claude Code encima del pie, dibujada como pixel art a color (cada celda son 2×2 píxeles) y animada a 5-8 cuadros por segundo. Reacciona a lo que pasa en la sesión:
 
   | Qué pasa | Qué hace Clawd |
   | --- | --- |
+  | Empieza la sesión | Entra caminando y saluda con un `hola!`. |
   | Claude trabaja | Camina de un lado a otro mirando hacia donde va; tras cada vuelta se para a teclear con una burbuja `(...)`. |
-  | El turno termina | Salta unos segundos entre destellos. |
-  | El plan está terminado | Levanta los brazos entre destellos hasta tu siguiente mensaje. |
+  | Hay subagentes activos | Le siguen hasta tres mini-Clawds dando saltitos. |
+  | El turno termina | Salta unos segundos entre destellos y confeti. |
+  | El plan está terminado | Levanta los brazos y se mece entre destellos hasta tu siguiente mensaje. |
   | Un límite pasa del 80 % | Tiembla, mira a los lados y suda. |
   | Un límite llega al 100 % | Se duerme, apagado, mientras suben las zetas (si Claude sigue trabajando, solo suda). |
-  | Nada | Espera en el centro; parpadea, mira alrededor y de vez en cuando se estira. |
+  | Nada | Parpadea, mira alrededor, da un saltito y de vez en cuando se estira. |
+  | Nada durante 3 minutos | De vez en cuando bota una pelota. |
 
-  Los destellos usan el color de aviso con la paleta `neon` y gris con la `sobria`. Es lo primero que se oculta si falta sitio, y puedes quitarlo con la opción `clawd`; sin él, el panel no se redibuja mientras Claude no trabaja.
+  Con la paleta `neon` usa los colores de Clawd del tema; con la `sobria`, el color del texto y grises. Es lo primero que se oculta si falta sitio, y puedes quitarlo con la opción `clawd`. Mientras se ve, el panel se redibuja al ritmo de la animación; si no se ve, una vez por segundo, y con `clawd` desactivado, solo durante el turno.
 
 Todos los datos se obtienen de Claude Code. El panel no lee tus logs.
 

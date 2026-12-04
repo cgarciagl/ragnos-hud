@@ -1,18 +1,41 @@
-// Clawd, la mascota de Claude Code, en bloques de 9 columnas por 3 filas. Funciones puras: el panel decide
-// cuándo hay sitio y qué ánimo toca según el estado del HUD.
+// Clawd, la mascota de Claude Code, dibujado como pixel art: cada celda del panel son 2×2 píxeles (bloques de
+// cuadrante), con un color para los píxeles y otro de fondo para el resto. Funciones puras: el panel decide
+// cuándo hay sitio y qué ánimo toca según el estado del HUD; las animaciones van por tiempo, no por fotograma.
 
-// work: Claude trabaja; Clawd va y viene y se para a teclear. party: el turno acaba de terminar y salta.
-// cheer: el plan terminó. nervous: el uso pasa del aviso. sleep: se alcanzó un límite. idle: espera tu mensaje.
-export type ClawdMood = 'work' | 'party' | 'cheer' | 'nervous' | 'sleep' | 'idle'
+// greet: saluda al empezar la sesión. work: Claude trabaja; Clawd va y viene y se para a teclear. party: el
+// turno acaba de terminar y salta. cheer: el plan terminó. nervous: el uso pasa del aviso. sleep: se alcanzó un
+// límite. play: lleva rato sin nada que hacer y juega con una pelota. idle: espera tu mensaje.
+export type ClawdMood = 'greet' | 'work' | 'party' | 'cheer' | 'nervous' | 'sleep' | 'play' | 'idle'
 
-export const CLAWD_ROWS = 3
-// Desde qué % de uso se pone nervioso y cuánto dura el salto al terminar un turno.
+// Qué se pinta: el render traduce cada tinta a un color de la paleta. `eye` puede no tener color (hueco).
+export type Ink = 'body' | 'shine' | 'eye' | 'spark' | 'sweat' | 'ball' | 'mini' | 'fx'
+export type Cell = { ch: string; fg: Ink | null; bg: Ink | null }
+
+// Filas del dibujo. La de arriba queda casi siempre libre: es el aire para saltos, zetas y destellos.
+export const CLAWD_ROWS = 4
 export const NERVOUS_AT = 80
-export const PARTY_MS = 4000
+export const PARTY_MS = 3000
+export const GREET_MS = 4500
+// Tras este rato sin turnos, de vez en cuando juega con una pelota.
+export const PLAY_AFTER_MS = 3 * 60_000
+// Cada cuánto se redibuja según el ánimo: más seguido cuando se mueve.
+export const frameMs = (mood: ClawdMood) => (mood === 'sleep' || mood === 'cheer' || mood === 'idle' ? 200 : 125)
 
-// Qué ánimo toca. `usage`: el mayor % de los límites vigentes. `sinceTurnMs`: tiempo desde que acabó el turno.
-export function clawdMood(s: { isBusy: boolean; isPlanDone: boolean; usage: number | null; sinceTurnMs: number | null }) {
+export type ClawdState = {
+  isBusy: boolean
+  isPlanDone: boolean
+  // El mayor % de los límites vigentes, o null si no se sabe.
+  usage: number | null
+  // Tiempo desde que acabó el último turno, o null si aún no hubo ninguno.
+  sinceTurnMs: number | null
+  sinceStartMs: number
+  // Subagentes activos: le siguen como Clawds diminutos.
+  agents?: number
+}
+
+export function clawdMood(s: ClawdState) {
   const usage = s.usage ?? 0
+  const idleFor = s.sinceTurnMs ?? s.sinceStartMs
   const mood: ClawdMood =
     !s.isBusy && usage >= 100
       ? 'sleep'
@@ -22,138 +45,277 @@ export function clawdMood(s: { isBusy: boolean; isPlanDone: boolean; usage: numb
           ? 'nervous'
           : s.isBusy
             ? 'work'
-            : s.isPlanDone
-              ? 'cheer'
-              : 'idle'
+            : s.sinceTurnMs === null && s.sinceStartMs < GREET_MS
+              ? 'greet'
+              : s.isPlanDone
+                ? 'cheer'
+                : idleFor >= PLAY_AFTER_MS
+                  ? 'play'
+                  : 'idle'
   return mood
 }
 
-const ART_W = 9
-// Los ojos son los huecos de ▛ y ▜.
-const FACE = { ahead: '▐▛███▜▌', right: '▐█▛██▛▌', left: '▐▜██▜█▌', shut: '▐█████▌' }
-const BODY = '▝▜█████▛▘'
-const BODY_ARMS_UP = ' ▜█████▛ '
-// Al teclear, los brazos bajan por turnos.
-const BODY_TYPING = ['▖▜█████▛▘', '▝▜█████▛▗']
-const LEGS = ['  ▘▘ ▝▝  ', ' ▘▘   ▝▝ ']
-const BLANK = ' '.repeat(ART_W)
-const ARMS_UP = (face: string) => `▗${face}▖`
-const HEAD = (face: string) => ` ${face} `
+// --- Sprites, en píxeles. B cuerpo, E ojo, M mini-Clawd, S destello, W sudor, O pelota. ---
 
-// Lo que no es el cuerpo (destellos, burbuja, sudor, zetas) se dibuja en otro color. Los destellos, en el de
-// acento de los avisos.
-const SPARKLES = ['✦', '·']
-export const isSparkle = (ch: string) => SPARKLES.includes(ch)
-export const isBody = (ch: string) => ch >= '▀' && ch <= '▟'
+const ART_W = 18
+type Eyes = 'ahead' | 'left' | 'right' | 'up' | 'shut'
+type Arms = 'down' | 'up' | 'typeL' | 'typeR' | 'wave1' | 'wave2' | 'in'
+type Legs = 0 | 1 | null
 
-// Cuadros de cada ánimo. `t` avanza con cada redibujado.
-type Art = { x: number; rows: string[]; marks?: [row: number, col: number, text: string][] }
+// Clawd de 18×5 píxeles: cabeza (2 filas), cuerpo con brazos (2) y patas (1).
+function clawd(eyes: Eyes, arms: Arms, legs: Legs): string[] {
+  const g = Array.from({ length: 5 }, () => Array<string>(ART_W).fill('.'))
+  const fill = (row: number, from: number, to: number, ch = 'B') => {
+    for (let x = from; x <= to; x++) g[row]![x] = ch
+  }
+  fill(0, 3, 14)
+  fill(1, 3, 14)
+  fill(3, 3, 14)
+  const eyeAt = { ahead: [1, 5, 12], left: [1, 4, 11], right: [1, 6, 13], up: [0, 5, 12], shut: null }[eyes]
+  if (eyeAt) {
+    g[eyeAt[0]!]![eyeAt[1]!] = 'E'
+    g[eyeAt[0]!]![eyeAt[2]!] = 'E'
+  }
+  if (arms === 'down') fill(2, 1, 16)
+  if (arms === 'in') fill(2, 2, 15)
+  if (arms === 'up') {
+    fill(2, 2, 15)
+    g[1]![1] = g[1]![16] = 'B'
+  }
+  if (arms === 'typeL' || arms === 'typeR') {
+    fill(2, 2, 15)
+    g[arms === 'typeL' ? 3 : 2]![1] = 'B'
+    g[arms === 'typeR' ? 3 : 2]![16] = 'B'
+  }
+  if (arms === 'wave1' || arms === 'wave2') {
+    fill(2, 1, 15)
+    if (arms === 'wave1') g[1]![16] = 'B'
+    else g[1]![16] = g[0]![17] = 'B'
+  }
+  for (const x of legs === null ? [] : legs === 0 ? [4, 6, 11, 13] : [2, 4, 13, 15]) g[4]![x] = 'B'
+  return g.map(row => row.join(''))
+}
 
-// Ida y vuelta de un borde al otro, una columna por paso, mirando hacia donde va y parpadeando de vez en
-// cuando. Tras cada vuelta se para a teclear en el borde izquierdo, con una burbuja de puntos suspensivos.
-const TYPE_STEPS = 10
-function work(t: number, span: number): Art {
-  const lap = 2 * span
-  const p = t % (lap + TYPE_STEPS)
+// Un subagente: un Clawd diminuto de 6×3.
+const MINI = [
+  ['.MMMM.', 'MEMMEM', '.M..M.'],
+  ['.MMMM.', 'MEMMEM', 'M....M'],
+]
+
+const INK: Record<string, Ink> = { B: 'body', H: 'shine', E: 'eye', M: 'mini', S: 'spark', W: 'sweat', O: 'ball' }
+
+type Canvas = { px: (Ink | null)[][]; text: { row: number; col: number; text: string; ink: Ink }[] }
+
+function stamp(c: Canvas, sprite: string[], x: number, y: number) {
+  sprite.forEach((line, dy) =>
+    Array.from(line).forEach((ch, dx) => {
+      const row = c.px[y + dy]
+      if (ch !== '.' && row && x + dx >= 0 && x + dx < row.length) row[x + dx] = INK[ch]!
+    }),
+  )
+}
+// Un píxel suelto (confeti, sudor), solo donde no hay nada.
+const dot = (c: Canvas, x: number, y: number, ink: Ink) => {
+  const row = c.px[y]
+  if (row && x >= 0 && x < row.length && row[x] === null) row[x] = ink
+}
+// Texto sobre celdas sin píxeles (zetas, burbuja, destellos ✦).
+const say = (c: Canvas, row: number, col: number, text: string, ink: Ink = 'fx') => c.text.push({ row, col, text, ink })
+
+// Salto parabólico de `h` píxeles; `p` va de 0 a 1.
+const hop = (p: number, h: number) => Math.round(4 * h * p * (1 - p))
+// Pseudoaleatorio estable a partir de un entero.
+const rand = (n: number) => {
+  const s = Math.sin(n * 12.9898) * 43758.5453
+  return s - Math.floor(s)
+}
+// Ojos que parpadean un instante cada `every` ms.
+const blink = (now: number, every: number, eyes: Eyes = 'ahead'): Eyes => (now % every < 160 ? 'shut' : eyes)
+
+type Ctx = { c: Canvas; now: number; W: number; span: number; center: number; ground: number }
+
+// Los subagentes activos le siguen como Clawds diminutos que dan saltitos (hasta tres).
+function minis(c: Canvas, now: number, s: ClawdState, x: number, side: number, ground: number) {
+  const n = Math.min(3, s.agents ?? 0)
+  for (let i = 0; i < n; i++) {
+    const mx = side < 0 ? x - 8 * (i + 1) : x + ART_W + 2 + 8 * i
+    const p = ((now + i * 170) % 500) / 500
+    stamp(c, MINI[Math.floor((now + i * 90) / 250) % 2]!, mx, ground + 2 - hop(p, 1))
+  }
+}
+
+// Va y viene a 8 píxeles por segundo mirando hacia donde va; tras cada vuelta se para a teclear con una burbuja.
+const STEP_MS = 125
+const TYPE_MS = 3500
+function work({ c, now, span, ground }: Ctx, s: ClawdState) {
+  const lap = 2 * span * STEP_MS
+  const p = now % (lap + TYPE_MS)
   if (p < lap) {
-    const x = p <= span ? p : lap - p
-    const face = t % 9 === 8 ? FACE.shut : p < span ? FACE.right : FACE.left
-    return { x, rows: [HEAD(face), BODY, LEGS[t % 2]!] }
+    const step = Math.floor(p / STEP_MS)
+    const x = step <= span ? step : 2 * span - step
+    const goingRight = step < span
+    const stride = Math.floor(p / 250) % 2
+    stamp(c, clawd(blink(now, 4100, goingRight ? 'right' : 'left'), 'down', stride as Legs), x, ground - stride)
+    minis(c, now, s, x, goingRight ? -1 : 1, ground)
+    return
   }
   const k = p - lap
-  const dots = '.'.repeat(1 + (k % 3)).padEnd(3)
-  return { x: 0, rows: [HEAD(k % 5 === 4 ? FACE.shut : FACE.ahead), BODY_TYPING[k % 2]!, LEGS[0]!], marks: [[0, 9, `(${dots})`]] }
+  stamp(c, clawd(blink(now, 1700), Math.floor(k / 150) % 2 ? 'typeL' : 'typeR', 0), 0, ground)
+  say(c, 1, 10, `(${'.'.repeat(1 + (Math.floor(k / 400) % 3)).padEnd(3)})`)
+  minis(c, now, s, 0, 1, ground)
 }
 
-// Salta entre destellos: un cuadro agachado y otro en el aire con los brazos arriba.
-function party(t: number, center: number): Art {
-  if (t % 2)
-    return {
-      x: center,
-      rows: [BLANK, HEAD(FACE.ahead), BODY],
-      marks: [[0, 1, '·'], [0, 7, '·'], [2, -2, '✦'], [2, 10, '✦']],
+// Salta varias veces: agachado al tocar el suelo y con los brazos arriba en el aire, entre destellos y confeti.
+function party({ c, center, ground, W }: Ctx, s: ClawdState) {
+  const t = s.sinceTurnMs ?? 0
+  const p = (t % 600) / 600
+  const h = hop(p, 3)
+  if (p < 0.12) stamp(c, clawd('shut', 'in', null), center, ground + 1)
+  else stamp(c, clawd('ahead', h > 1 ? 'up' : 'down', h > 0 ? 1 : 0), center, ground - h)
+  const col = center / 2
+  const on = Math.floor(t / 250) % 2
+  say(c, on ? 0 : 1, col - 2, '✦', 'spark')
+  say(c, on ? 1 : 0, col + 10, '✦', 'spark')
+  say(c, 0, col + (on ? 12 : -4), '·', 'spark')
+  // Confeti: cae un píxel cada 125 ms desde arriba, en columnas al azar.
+  const colors: Ink[] = ['spark', 'shine', 'sweat']
+  for (let i = 0; i < 12; i++) {
+    const born = i * 200
+    if (t < born) continue
+    const y = Math.floor((t - born) / STEP_MS) % 9
+    dot(c, Math.floor(rand(i + Math.floor((t - born) / 1125) * 13) * W), y, colors[i % 3]!)
+  }
+}
+
+// Brazos arriba, meciéndose, con destellos que titilan.
+function cheer({ c, now, center, ground }: Ctx) {
+  const sway = [0, 1, 0, -1][Math.floor(now / 400) % 4]!
+  stamp(c, clawd(blink(now, 3300), 'up', 0), center + sway, ground)
+  const col = center / 2
+  const on = Math.floor(now / 400) % 2
+  say(c, 1, col - 2, on ? '✦' : '·', 'spark')
+  say(c, 1, col + 10, on ? '·' : '✦', 'spark')
+  say(c, 0, col + (on ? -1 : 9), '✦', 'spark')
+}
+
+// Tiembla, mira a un lado y a otro y le caen gotas de sudor, una de cada lado.
+function nervous({ c, now, center, ground }: Ctx, s: ClawdState) {
+  const x = center + [0, 1, 0, -1][Math.floor(now / 125) % 4]!
+  stamp(c, clawd(Math.floor(now / 250) % 2 ? 'left' : 'right', 'in', 0), x, ground)
+  const k = Math.floor(now / 125) % 12
+  const side = Math.floor(now / 1500) % 2
+  if (k < 6) dot(c, side ? x + 16 : x + 1, ground - 1 + k, 'sweat')
+  minis(c, now, s, x, -1, ground)
+}
+
+// Agachado, con los ojos cerrados y respirando despacio; las zetas suben en diagonal.
+function sleep({ c, now, center, ground }: Ctx) {
+  stamp(c, clawd('shut', Math.floor(now / 1500) % 2 ? 'in' : 'down', null), center, ground + 1)
+  const col = center / 2 + 9
+  for (let i = 0; i < 3; i++) {
+    const rise = Math.floor(((now + i * 1000) % 3000) / 1000)
+    say(c, 2 - rise, col + rise, rise === 2 ? 'Z' : 'z')
+  }
+}
+
+// Al empezar la sesión entra caminando desde la izquierda y saluda con la mano.
+function greet({ c, center, ground }: Ctx, s: ClawdState) {
+  const t = s.sinceStartMs
+  const x = Math.min(center, Math.floor(t / STEP_MS))
+  if (x < center) {
+    const stride = Math.floor(t / 250) % 2
+    stamp(c, clawd('right', 'down', stride as Legs), x, ground - stride)
+    return
+  }
+  stamp(c, clawd('ahead', Math.floor(t / 200) % 2 ? 'wave1' : 'wave2', 0), center, ground)
+  say(c, 0, center / 2 + 10, 'hola!')
+}
+
+// Bota una pelota a su lado y la sigue con la mirada; después descansa como en reposo.
+function play(ctx: Ctx) {
+  const { c, now, center, ground } = ctx
+  const p = now % 20_000
+  if (p >= 8000) return idle(ctx)
+  const h = hop((p % 700) / 700, 5)
+  // La mano baja cuando la pelota sube hasta ella.
+  stamp(c, clawd(h > 2 ? 'right' : 'ahead', h > 3 ? 'typeR' : 'down', 0), center, ground)
+  stamp(c, ['OO'], center + 18, ground + 4 - h)
+}
+
+// Casi siempre quieto; de vez en cuando parpadea, mira a los lados, da un saltito y se estira.
+function idle({ c, now, center, ground }: Ctx) {
+  const p = now % 20_000
+  const look: Eyes = p > 5000 && p < 6200 ? 'left' : p > 6600 && p < 7800 ? 'right' : 'ahead'
+  if (p >= 12_000 && p < 12_500) {
+    const h = hop((p - 12_000) / 500, 2)
+    stamp(c, clawd('ahead', h ? 'up' : 'down', h ? 1 : 0), center, ground - h)
+    return
+  }
+  if (p >= 16_500 && p < 18_300) {
+    stamp(c, clawd('shut', 'up', 0), center, ground)
+    say(c, 1, center / 2 + 10, p < 17_400 ? 'o' : 'O')
+    return
+  }
+  stamp(c, clawd(blink(p, 3700, look), 'down', 0), center, ground)
+}
+
+// Las celdas de Clawd para `cols` columnas y CLAWD_ROWS filas. `now`: la hora, que mueve todo.
+export function clawdCells(mood: ClawdMood, s: ClawdState, now: number, cols: number): Cell[][] {
+  const W = cols * 2
+  const c: Canvas = { px: Array.from({ length: CLAWD_ROWS * 2 }, () => Array<Ink | null>(W).fill(null)), text: [] }
+  const span = Math.max(0, W - ART_W)
+  // Centrado en una columna par, para que los bordes caigan en medio bloque igual que en reposo.
+  const center = 2 * Math.floor(span / 4)
+  const ctx: Ctx = { c, now, W, span, center, ground: CLAWD_ROWS * 2 - 5 }
+  if (mood === 'work') work(ctx, s)
+  else if (mood === 'party') party(ctx, s)
+  else if (mood === 'cheer') cheer(ctx)
+  else if (mood === 'nervous') nervous(ctx, s)
+  else if (mood === 'sleep') sleep(ctx)
+  else if (mood === 'greet') greet(ctx, s)
+  else if (mood === 'play') play(ctx)
+  else idle(ctx)
+  if (mood !== 'work' && mood !== 'nervous') minis(c, now, s, center, -1, ctx.ground)
+  return toCells(c, cols)
+}
+
+// Bloque de cuadrante según los píxeles encendidos: arriba-izq. 1, arriba-der. 2, abajo-izq. 4, abajo-der. 8.
+const QUAD = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'
+// Si una celda tiene más de dos tintas, gana la que más ocupa y, a igualdad, la de más arriba en esta lista.
+const RANK: Ink[] = ['body', 'mini', 'eye', 'shine', 'spark', 'sweat', 'ball', 'fx']
+
+function toCells(c: Canvas, cols: number): Cell[][] {
+  const rows: Cell[][] = []
+  for (let r = 0; r < CLAWD_ROWS; r++) {
+    const row: Cell[] = []
+    const top = c.px[2 * r]!
+    const bottom = c.px[2 * r + 1]!
+    for (let col = 0; col < cols; col++) {
+      const px: (Ink | null)[] = [top[2 * col]!, top[2 * col + 1]!, bottom[2 * col]!, bottom[2 * col + 1]!]
+      const inks = [...new Set(px.filter((p): p is Ink => p !== null))]
+      if (!inks.length) {
+        row.push({ ch: ' ', fg: null, bg: null })
+        continue
+      }
+      const count = (ink: Ink) => px.filter(p => p === ink).length
+      inks.sort((a, b) => count(b) - count(a) || RANK.indexOf(a) - RANK.indexOf(b))
+      const [fg, bg] = inks
+      // Con huecos, los píxeles de otras tintas se pintan con la principal; sin huecos, la segunda va de fondo.
+      const isFull = px.every(p => p !== null)
+      const mask = px.reduce((m, p, i) => (p !== null && (!isFull || p === fg) ? m | (1 << i) : m), 0)
+      row.push({ ch: QUAD[mask]!, fg: fg!, bg: isFull && bg ? bg : null })
     }
-  return {
-    x: center,
-    rows: [ARMS_UP(FACE.ahead), BODY_ARMS_UP, LEGS[1]!],
-    marks: [[0, -2, '✦'], [0, 10, '✦'], [1, -2, '·'], [1, 10, '·']],
+    rows.push(row)
   }
-}
-
-// Brazos arriba, con un destello a cada lado que se alterna con cada redibujado.
-function cheer(t: number, center: number): Art {
-  const [a, b] = t % 2 ? SPARKLES : [...SPARKLES].reverse()
-  return {
-    x: center,
-    rows: [ARMS_UP(FACE.ahead), BODY_ARMS_UP, LEGS[0]!],
-    marks: [[0, -2, a!], [0, 10, b!], [1, -2, b!], [1, 10, a!]],
-  }
-}
-
-// Tiembla, mira a un lado y a otro y le caen gotas de sudor, una por cada lado.
-const SWEAT: [number, number, string][] = [[0, 8, "'"], [1, 9, ','], [2, 9, '.'], [0, 0, "'"], [1, -1, ','], [2, -1, '.']]
-function nervous(t: number, center: number, span: number): Art {
-  const shake = [0, 1, 0, -1][t % 4]!
-  const x = Math.max(0, Math.min(span, center + shake))
-  return { x, rows: [HEAD(t % 2 ? FACE.left : FACE.right), BODY, LEGS[0]!], marks: [SWEAT[t % SWEAT.length]!] }
-}
-
-// Agachado con los ojos cerrados; las zetas suben una a una.
-const ZS: [number, number, string][] = [[1, 9, 'z'], [0, 10, 'z'], [0, 12, 'Z']]
-function sleep(t: number, center: number): Art {
-  const breath = t % 4 < 2 ? BODY : ' ▜█████▛ '
-  return { x: center, rows: [BLANK, HEAD(FACE.shut), breath], marks: ZS.slice(0, t % (ZS.length + 1)) }
-}
-
-// Casi siempre quieto; de vez en cuando parpadea, mira a los lados y se estira como si bostezara.
-const IDLE: (keyof typeof FACE | 'yawn')[] = [
-  ...Array<'ahead'>(8).fill('ahead'),
-  'shut',
-  ...Array<'ahead'>(4).fill('ahead'),
-  'left',
-  'left',
-  'ahead',
-  'right',
-  'right',
-  ...Array<'ahead'>(6).fill('ahead'),
-  'shut',
-  ...Array<'ahead'>(8).fill('ahead'),
-  'yawn',
-  'yawn',
-  'yawn',
-  ...Array<'ahead'>(3).fill('ahead'),
-]
-function idle(t: number, center: number): Art {
-  const look = IDLE[t % IDLE.length]!
-  if (look === 'yawn') return { x: center, rows: [ARMS_UP(FACE.shut), BODY_ARMS_UP, LEGS[0]!], marks: [[0, 10, 'o']] }
-  return { x: center, rows: [HEAD(FACE[look]), BODY, LEGS[0]!] }
-}
-
-// Las filas de Clawd para un ancho dado, cada una de exactamente `width` columnas. Lo que no cabe a los lados
-// del dibujo se omite.
-export function clawdRows(mood: ClawdMood, t: number, width: number): string[] {
-  const span = Math.max(0, width - ART_W)
-  const center = Math.floor(span / 2)
-  const art =
-    mood === 'work'
-      ? work(t, span)
-      : mood === 'party'
-        ? party(t, center)
-        : mood === 'cheer'
-          ? cheer(t, center)
-          : mood === 'nervous'
-            ? nervous(t, center, span)
-            : mood === 'sleep'
-              ? sleep(t, center)
-              : idle(t, center)
-  const rows = art.rows.map(row => Array.from(' '.repeat(art.x) + row + ' '.repeat(span - art.x)))
-  for (const [r, col, text] of art.marks ?? []) {
+  for (const { row, col, text, ink } of c.text) {
     const chars = Array.from(text)
-    const at = art.x + col
-    if (at < 0 || at + chars.length > width) continue
-    chars.forEach((ch, i) => {
-      if (rows[r]![at + i] === ' ') rows[r]![at + i] = ch
-    })
+    const cells = rows[row]
+    if (!cells || col < 0 || col + chars.length > cols) continue
+    if (chars.some((_, i) => cells[col + i]!.fg !== null)) continue
+    chars.forEach((ch, i) => (cells[col + i] = { ch, fg: ink, bg: null }))
   }
-  return rows.map(row => row.join(''))
+  return rows
 }
+
+// Las filas como texto, para las pruebas.
+export const clawdText = (rows: Cell[][]) => rows.map(row => row.map(cell => cell.ch).join(''))
