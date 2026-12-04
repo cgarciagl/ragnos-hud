@@ -2,6 +2,8 @@
 
 Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra cómo vas con tus límites de uso, en qué está trabajando Claude y el estado de la sesión.
 
+<p align="center"><img src="assets/panel.gif" alt="Ragnos HUD: límites, plan en curso, Clawd caminando mientras Claude trabaja y celebrando al terminar el plan" width="264"></p>
+
 - **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio. Lo consumido por delante del ritmo se pinta en color de aviso, o de error desde el 85 %. Si una ventana ya se reinició y aún no hay datos nuevos, muestra `--`.
 - **Proyección:** si vas a agotar una ventana antes de su reinicio, una línea más lo avisa (`▲ 5h al 100% en ~1h20m`). Es una estimación. La de 5 h usa el ritmo de la última hora o, si hay menos de 30 minutos de lecturas, el ritmo medio de la ventana, y no aparece en los primeros 30 minutos. Las lecturas se comparten entre sesiones, así que una sesión nueva no empieza de cero. La de 7 días usa siempre el ritmo medio y no aparece el primer día.
 - **Plan:** el objetivo, el progreso y los pasos de la tarea actual. Solo aparece cuando hay un plan.
