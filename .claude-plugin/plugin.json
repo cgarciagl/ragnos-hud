@@ -1,1 +1,13 @@
-{ "name": "ragnos-hud", "version": "0.10.1", "description": "Ragnos HUD: panel lateral con los límites de uso, el plan en curso y el estado de la sesión", "types": "./types/index.d.ts", "license": "MIT", "author": { "name": "Carlos García Trujillo" } }
+{
+  "name": "ragnos-hud",
+  "displayName": "Ragnos HUD",
+  "version": "0.10.2",
+  "description": "Ragnos HUD: panel lateral con los límites de uso, el plan en curso y el estado de la sesión",
+  "icon": "./assets/icon.png",
+  "homepage": "https://github.com/cgarciagl/ragnos-hud",
+  "repository": "https://github.com/cgarciagl/ragnos-hud",
+  "keywords": ["hud", "panel", "usage", "rate-limits", "plan", "context", "cache", "cyberpunk"],
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "author": { "name": "Carlos García Trujillo", "url": "https://github.com/cgarciagl" }
+}

@@ -14,6 +14,10 @@ Panel lateral para Claude Code, con estética cyberpunk y los colores del tema a
 
 Todos los datos se obtienen de Claude Code. El panel no lee tus logs.
 
+### Privacidad
+
+El plugin no se conecta a ningún servicio, no lee ni escribe archivos y no ejecuta comandos. Lo único que guarda fuera de la sesión son las lecturas del límite de 5 h de la última hora (hora y porcentaje), en el almacén local que Claude Code da a cada plugin, para que la proyección no empiece de cero en una sesión nueva.
+
 ## El plan
 
 | Símbolo | Significado |
@@ -81,6 +85,8 @@ claude plugin test .
 ```
 
 Cada commit debe subir `version` en `.claude-plugin/plugin.json`, porque `claude plugin update` solo compara ese número. La CI de GitHub repite estas comprobaciones en cada push a `main` y en cada PR.
+
+Cómo enviarlo al directorio de plugins de Claude: [docs/PUBLICAR.md](docs/PUBLICAR.md).
 
 ## Limitaciones
 
