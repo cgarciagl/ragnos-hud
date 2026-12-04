@@ -1,8 +1,7 @@
 import type { Color, EngineInterface, RenderInput } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
 import { ACTIVE, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
-import { CLAWD_ROWS, clawdRows, isSparkle } from './clawd'
-import type { ClawdMood } from './clawd'
+import { CLAWD_ROWS, clawdMood, clawdRows, isBody, isSparkle } from './clawd'
 import { hudOptions } from './options'
 import { isFinished, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
@@ -39,6 +38,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     lastTurn,
     isBusy,
     t,
+    sinceTurnMs,
   } = await readHud($)
   const now = await $.clock.now()
   const W = SIDEBAR_W
@@ -285,11 +285,20 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // Clawd solo sale si sobra alto conocido para él y una fila de aire encima. Camina sobre el
   // separador del pie, o sobre el marco si no hay pie, para que la rama siga en el último renglón.
   const spare = room - planLines.length - footer.length
-  const mood: ClawdMood = isBusy ? 'walk' : currentPlan && isFinished(currentPlan) ? 'cheer' : 'idle'
+  // Reacciona al mayor uso de los límites vigentes: nervioso desde el 80 % y dormido al llegar al 100 %.
+  const usage = Math.max(-1, ...[l5, l7].flatMap(l => (l && !(resetOf(l) <= now) ? [l.percentUsed] : [])))
+  const mood = clawdMood({
+    isBusy,
+    isPlanDone: !!currentPlan && isFinished(currentPlan),
+    usage: usage < 0 ? null : usage,
+    sinceTurnMs,
+  })
+  // Dormido se ve apagado. Los destellos van en su color y la burbuja, el sudor y las zetas, en gris.
+  const bodyColor = mood === 'sleep' ? C.label : C.accent
   const clawdLine = (row: string) => {
     const runs: { text: string; color: Color }[] = []
     for (const ch of row) {
-      const color = ch === ' ' || isSparkle(ch) ? C.label : C.accent
+      const color = isBody(ch) ? bodyColor : isSparkle(ch) ? C.fx : C.label
       const last = runs.at(-1)
       if (last?.color === color) last.text += ch
       else runs.push({ text: ch, color })

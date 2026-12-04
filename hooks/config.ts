@@ -8,6 +8,8 @@ export const D1 = 24 * 3600_000
 export const D7 = 7 * D1
 export const REFRESH_MS = 30_000
 export const BLINK_MS = 500
+// Ritmo de Clawd cuando Claude no trabaja: basta para que parpadee y mire alrededor.
+export const IDLE_MS = 1000
 export const SECOND_MS = 1000
 export const AGENTS_MS = 2000
 export const WAITING_AGENTS_MS = 10_000
@@ -30,8 +32,10 @@ const NEON = {
   ok: 'success',
   warn: 'warning',
   bad: 'error',
+  // Destellos de Clawd.
+  fx: 'warning',
 } as const satisfies Record<string, Color>
-const SOBER = { ...NEON, frame: 'subtle', accent: 'text', hot: 'inactive', ok: 'inactive' } as const satisfies Record<string, Color>
+const SOBER = { ...NEON, frame: 'subtle', accent: 'text', hot: 'inactive', ok: 'inactive', fx: 'inactive' } as const satisfies Record<string, Color>
 export type Colors = { [K in keyof typeof NEON]: Color }
 export const PALETTES: Record<Palette, { colors: Colors; header: string }> = {
   neon: { colors: NEON, header: '▓▒░ RAGNOS HUD ░▒▓' },

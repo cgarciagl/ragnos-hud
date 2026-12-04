@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, AgentStatus, On, TurnUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
-import { clawdRows } from '../hooks/clawd'
+import { clawdMood, clawdRows, PARTY_MS } from '../hooks/clawd'
 import type { ClawdMood } from '../hooks/clawd'
 import { clean, planRows, widthOf, wrap } from '../hooks/plan'
 import { addSample, recentPace, toSamples } from '../hooks/usage'
@@ -639,9 +639,18 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y celebra el pla
   const second = sprite(await draw($))
   expect(second).not.toBe(first)
 
-  // Al acabar con el plan terminado, celebra con los brazos arriba.
+  // Al acabar el turno salta unos segundos: agachado y en el aire, entre destellos.
   await publish($, 'Meta', [['Uno', 'done']])
   await endTurn($)
+  const jumps = new Set<string>()
+  for (let i = 0; i < 4; i++) {
+    jumps.add(sprite(await draw($)))
+    await clock.advance(500)
+  }
+  expect(jumps.size).toBe(2)
+  expect([...jumps].some(j => j.includes('▗▐▛███▜▌▖') && j.includes('✦'))).toBe(true)
+  // Luego, con el plan terminado, celebra con los brazos arriba.
+  await clock.advance(PARTY_MS)
   rows = await draw($)
   expect(has(rows, '▗▐▛███▜▌▖')).toBe(true)
   // Sigue por encima del pie: la rama y el resto no se mueven.
@@ -689,7 +698,7 @@ test('por defecto, el panel se abre al empezar y usa la paleta neón', async ($,
 })
 
 test('cada fotograma de Clawd mide justo el ancho pedido', () => {
-  const moods: ClawdMood[] = ['walk', 'idle', 'cheer']
+  const moods: ClawdMood[] = ['work', 'party', 'cheer', 'nervous', 'sleep', 'idle']
   for (const width of [9, 10, 12, 26])
     for (const mood of moods)
       for (let t = 0; t < 60; t++) {
@@ -698,10 +707,60 @@ test('cada fotograma de Clawd mide justo el ancho pedido', () => {
         for (const row of rows) expect(widthOf(row), `${mood} ${width} ${t}`).toBe(width)
       }
   // Va de un borde al otro y vuelve.
-  const xs = Array.from({ length: 34 }, (_, t) => clawdRows('walk', t, 26)[1]!.indexOf('▝'))
+  const xs = Array.from({ length: 34 }, (_, t) => clawdRows('work', t, 26)[1]!.indexOf('▝'))
   expect(Math.min(...xs)).toBe(0)
   expect(Math.max(...xs)).toBe(17)
   expect(xs[33]).toBe(1)
+  // Tras la vuelta se para a teclear, con la burbuja.
+  const typing = Array.from({ length: 10 }, (_, k) => clawdRows('work', 34 + k, 26))
+  expect(typing.every(rows => rows[0]!.includes('(.'))).toBe(true)
+  expect(new Set(typing.map(rows => rows[1])).size).toBe(2)
+})
+
+test('el ánimo de Clawd sigue al turno, al plan y al uso', () => {
+  const base = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: null }
+  expect(clawdMood(base)).toBe('idle')
+  expect(clawdMood({ ...base, isBusy: true })).toBe('work')
+  expect(clawdMood({ ...base, isPlanDone: true })).toBe('cheer')
+  expect(clawdMood({ ...base, sinceTurnMs: 0 })).toBe('party')
+  expect(clawdMood({ ...base, sinceTurnMs: PARTY_MS })).toBe('idle')
+  expect(clawdMood({ ...base, usage: 80 })).toBe('nervous')
+  expect(clawdMood({ ...base, usage: 80, isBusy: true })).toBe('nervous')
+  expect(clawdMood({ ...base, usage: 80, sinceTurnMs: 0 })).toBe('party')
+  expect(clawdMood({ ...base, usage: 100, sinceTurnMs: 0 })).toBe('sleep')
+  // Si Claude sigue trabajando con el límite agotado, no se duerme.
+  expect(clawdMood({ ...base, usage: 100, isBusy: true })).toBe('nervous')
+  expect(clawdMood({ ...base, usage: null })).toBe('idle')
+})
+
+test('Clawd suda con el uso alto y se duerme al llegar al límite', async ($, on) => {
+  const { clock, world } = await start($, on, {
+    limits: [{ kind: 'five_hour', percentUsed: 86, resetsAt: '2026-11-30T14:10:00Z' }, LIMITS[1]!],
+  })
+  const fx = async () => {
+    const seen = new Set<string>()
+    for (let i = 0; i < 6; i++) {
+      for (const ch of (await draw($)).join('')) seen.add(ch)
+      await clock.advance(1000)
+    }
+    return seen
+  }
+  let seen = await fx()
+  expect(seen.has(',')).toBe(true)
+  expect(seen.has('z')).toBe(false)
+
+  world.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: '2026-11-30T14:10:00Z' }, LIMITS[1]!]
+  await clock.advance(30_000)
+  seen = await fx()
+  expect(seen.has('z')).toBe(true)
+  expect(has(await draw($), '▐█████▌')).toBe(true)
+
+  // Un límite que ya se reinició no cuenta.
+  world.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: '2026-11-30T11:00:00Z' }, LIMITS[1]!]
+  await clock.advance(30_000)
+  seen = await fx()
+  expect(seen.has('z')).toBe(false)
+  expect(seen.has(',')).toBe(false)
 })
 
 test('wrap y clean respetan el ancho', () => {
@@ -855,7 +914,7 @@ test('los agentes en espera se consultan con menos frecuencia', async ($, on) =>
   expect(await callsIn(4000)).toBe(2)
 })
 
-test('el panel solo se redibuja cada 500 ms si hay un paso en curso', async ($, on) => {
+test('el panel solo se redibuja cada 500 ms si hay un paso en curso', { options: { clawd: false } }, async ($, on) => {
   // Cada redibujado cambia `tick`.
   let redraws = 0
   on('state.set', (_, e, next) => {
@@ -877,6 +936,26 @@ test('el panel solo se redibuja cada 500 ms si hay un paso en curso', async ($, 
   expect(await redrawsIn(4000)).toBe(4)
   await endTurn($)
   expect(await redrawsIn(4000)).toBe(0)
+})
+
+test('con Clawd, el panel se redibuja cada segundo en reposo y más seguido mientras salta', async ($, on) => {
+  let redraws = 0
+  on('state.set', (_, e, next) => {
+    if (e.key === 'tick') redraws++
+    return next(e)
+  })
+  const { clock } = await start($, on)
+  const redrawsIn = async (ms: number) => {
+    const before = redraws
+    await clock.advance(ms)
+    return redraws - before
+  }
+  expect(await redrawsIn(4000)).toBe(4)
+  await startTurn($)
+  expect(await redrawsIn(4000)).toBe(4)
+  await endTurn($)
+  expect(await redrawsIn(PARTY_MS)).toBe(8)
+  expect(await redrawsIn(4000)).toBe(4)
 })
 
 test('la proyección de 5 h usa el ritmo de la última hora', async ($, on) => {

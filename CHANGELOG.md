@@ -2,6 +2,11 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.12.0] - 2026-12-04
+
+- Clawd reacciona a la sesión: teclea con una burbuja mientras Claude trabaja, salta al terminar cada turno, suda si un límite pasa del 80 %, se duerme si llega al 100 % y, en reposo, parpadea, mira alrededor y se estira.
+- Con Clawd activado, el panel se redibuja cada segundo también en reposo para animarlo. Con `clawd` desactivado, nada cambia.
+
 ## [0.11.1] - 2026-12-04
 
 - Los temporizadores del panel usan `$.clock.sleep` en lugar de funciones flecha con `$`, como pide el directorio de plugins. El panel se actualiza igual.

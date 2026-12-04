@@ -7,10 +7,13 @@ import {
   BLINK_MS,
   CACHE_1H,
   CACHE_5M,
+  IDLE_MS,
   REFRESH_MS,
   SECOND_MS,
   WAITING_AGENTS_MS,
 } from './config'
+import { PARTY_MS } from './clawd'
+import { hudOptions } from './options'
 import { clean, isFinished } from './plan'
 import { addSample, resetOf, toSamples } from './usage'
 
@@ -60,7 +63,11 @@ async function pulseLoop($: EngineInterface, pulse: Pulse, run: number) {
 
 async function runPulse($: EngineInterface, job: PulseJob) {
   if (job === 'agents') return refreshAgents($)
-  if (job === 'redraw') return redraw($)
+  if (job === 'redraw') {
+    redraw($)
+    // Al acabar el salto de Clawd, el ritmo baja.
+    return syncRedraw($)
+  }
   // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
   refreshAll($)
   void syncRedraw($)
@@ -73,6 +80,8 @@ const agentsPulse: Pulse = { job: 'agents', ms: null, run: 0 }
 let isCheckingChanges = false
 // Consulta de cambios pedida mientras había otra en marcha.
 let queuedCheck: { copy: VcsWorkingCopy | null } | undefined
+// Cuándo terminó el último turno de la conversación principal, para el salto de Clawd.
+let turnEndedAt: number | null = null
 // Entrada acumulada de las respuestas del turno en curso.
 let turnInput = { turnId: '', cached: 0, sent: 0 }
 
@@ -193,12 +202,21 @@ export function refreshAll($: EngineInterface) {
 }
 
 // Durante un turno, el panel se redibuja cada segundo por la duración, o más seguido si hay un paso
-// parpadeando.
+// parpadeando. Fuera del turno solo anima a Clawd, si está activado: más seguido mientras salta.
 export async function syncRedraw($: EngineInterface) {
   const isWorking = await read($, busy)
   const current = await read($, plan)
   const isBlinking = current?.steps.some(s => s.status === 'in_progress')
-  setPulse($, redrawPulse, isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : null)
+  const isParty = (await sinceTurnEnd($)) !== null
+  const resting = hudOptions().clawd ? (isParty ? BLINK_MS : IDLE_MS) : null
+  setPulse($, redrawPulse, isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : resting)
+}
+
+// Tiempo desde que acabó el último turno, mientras dura el salto de Clawd; si no, null.
+async function sinceTurnEnd($: EngineInterface) {
+  if (turnEndedAt === null) return null
+  const ms = (await $.clock.now()) - turnEndedAt
+  return ms < PARTY_MS ? ms : null
 }
 
 export async function changePlan($: EngineInterface, change: (current: Plan | null) => Plan | null) {
@@ -233,6 +251,7 @@ async function showCache($: EngineInterface, { cached, sent }: { cached: number;
 export async function startSession($: EngineInterface) {
   await update($, busy, () => false)
   await update($, turn, last => (last?.durationMs === undefined ? null : last))
+  await syncRedraw($)
 }
 
 export async function clearConversation($: EngineInterface) {
@@ -241,6 +260,7 @@ export async function clearConversation($: EngineInterface) {
   await update($, cacheLife, () => null)
   await update($, contextUsed, () => null)
   await update($, turn, () => null)
+  turnEndedAt = null
   await changePlan($, () => null)
 }
 
@@ -278,6 +298,7 @@ export async function recordResponse(
 
 export async function completeTurn($: EngineInterface, durationMs: number, usage: TurnUsage | undefined) {
   await update($, turn, (last): Turn => ({ startedAt: last?.startedAt ?? 0, durationMs }))
+  turnEndedAt = await $.clock.now()
   await update($, busy, () => false)
   await syncRedraw($)
   // Si se interrumpe una herramienta, no hay otra respuesta que actualice la rama y los cambios.
@@ -301,5 +322,6 @@ export async function readHud($: EngineInterface) {
     lastTurn: await read($, turn),
     isBusy: await read($, busy),
     t: await read($, tick),
+    sinceTurnMs: await sinceTurnEnd($),
   }
 }
