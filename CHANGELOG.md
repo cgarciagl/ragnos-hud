@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.11.0] - 2026-12-04
+
+- Opciones en `/config`: `clawd` para ocultar a Clawd, `palette` con una paleta `sobria` en grises y `autoOpen` para no abrir el panel al empezar.
+
 ## [0.10.5] - 2026-12-04
 
 - La CI también etiqueta las versiones anteriores que no tenían etiqueta.

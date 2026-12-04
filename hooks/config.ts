@@ -16,10 +16,14 @@ export const CACHE_1H = 3600_000
 // Filas que se reservan para el plan antes de mostrar las del pie.
 export const MIN_PLAN_ROWS = 6
 
-// Colores del tema activo de Claude Code: el panel cambia con /theme.
-export const C = {
+// Colores del tema activo de Claude Code: el panel cambia con /theme. `neon` es la paleta de siempre; `sobria`
+// pinta el marco en gris y los títulos en el color del texto, y solo colorea los avisos.
+export type Palette = 'neon' | 'sobria'
+const NEON = {
   frame: 'promptBorder',
   accent: 'claude',
+  // Bordes y cabecera de LÍMITES.
+  hot: 'claude',
   text: 'text',
   label: 'inactive',
   faint: 'subtle',
@@ -27,8 +31,13 @@ export const C = {
   warn: 'warning',
   bad: 'error',
 } as const satisfies Record<string, Color>
+const SOBER = { ...NEON, frame: 'subtle', accent: 'text', hot: 'inactive', ok: 'inactive' } as const satisfies Record<string, Color>
+export type Colors = { [K in keyof typeof NEON]: Color }
+export const PALETTES: Record<Palette, { colors: Colors; header: string }> = {
+  neon: { colors: NEON, header: '▓▒░ RAGNOS HUD ░▒▓' },
+  sobria: { colors: SOBER, header: 'RAGNOS HUD' },
+}
 
-export const HEADER = '▓▒░ RAGNOS HUD ░▒▓'
 // Sin emojis (▶, ⏸): algunas terminales los dibujan a doble ancho y descuadran el marco.
 export const ACTIVE = ['►', '▻']
 export const PAUSED = '‖'

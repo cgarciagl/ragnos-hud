@@ -12,7 +12,7 @@ Panel lateral para Claude Code, con estética cyberpunk y los colores del tema a
 - **Contexto (`ctx`):** el % de la ventana de contexto en uso y cuántos tokens creció en el turno actual o en el último (`42% +12k`). Si creció menos de unos 500 tokens, no aparece el dato; si se compacta, se cuenta desde el valor más bajo. Pasa a color de aviso al 70 % y de error al 85 %. Aparece en cuanto Claude Code informa del contexto en uso y se actualiza con cada respuesta y cada 30 segundos.
 - **Caché:** una barra con el % de la entrada del turno actual (o del último) que se leyó de la caché. Aparece con la primera respuesta de Claude y se actualiza con cada una. A la derecha, cuánto falta para que caduque (`48m`) o `exp.` si ya caducó: entonces, el siguiente mensaje probablemente tendrá que procesar otra vez todo el contexto. Si cambias de modelo, pone `mod.`, porque la caché solo sirve para el modelo que la creó; puede tardar hasta 30 segundos en aparecer, y si vuelves al modelo anterior antes de que caduque, reaparece el tiempo. El tiempo se quita al compactar la conversación, hasta la siguiente respuesta.
 - **Rama:** en el último renglón, la rama de git de la carpeta de la sesión, o el commit (`@23d63db`) si no hay ninguna activa, y cuántos archivos tienen cambios sin commit (`main ±3`). Una carpeta nueva cuenta como un solo cambio, y un archivo renombrado, como dos. Sin número no hay cambios, y `±?` significa que no se pudo saber. Se actualiza cada 30 segundos, cada vez que Claude consulta al modelo y al acabar el turno. Fuera de un repositorio no aparece.
-- **Clawd:** si sobra alto en el panel, aparece la mascota de Claude Code encima del pie. Mientras Claude trabaja, camina de un lado a otro mirando hacia donde va y parpadea de vez en cuando; al acabar con el plan terminado, levanta los brazos entre destellos; el resto del tiempo espera quieto en el centro. Es lo primero que se oculta si falta sitio.
+- **Clawd:** si sobra alto en el panel, aparece la mascota de Claude Code encima del pie. Mientras Claude trabaja, camina de un lado a otro mirando hacia donde va y parpadea de vez en cuando; al acabar con el plan terminado, levanta los brazos entre destellos; el resto del tiempo espera quieto en el centro. Es lo primero que se oculta si falta sitio, y puedes quitarlo con la opción `clawd`.
 
 Todos los datos se obtienen de Claude Code. El panel no lee tus logs.
 
@@ -71,9 +71,21 @@ claude plugin update ragnos-hud@ragnos-hud
 
 La nueva versión se carga en la siguiente sesión, o al instante con `/reload-plugins` en una sesión abierta.
 
+## Opciones
+
+| Opción | Por defecto | Qué hace |
+| --- | --- | --- |
+| `clawd` | activada | Muestra a Clawd cuando sobra alto. Desactívala si prefieres el panel sin mascota. |
+| `palette` | `neon` | `neon` pinta el marco y los títulos con el color de acento del tema. `sobria` deja el marco en gris, los títulos en el color del texto y las barras en gris, y solo colorea los avisos (ámbar y rojo) y los cambios sin commit. |
+| `autoOpen` | activada | Abre el panel al empezar cada sesión. Si la desactivas, ábrelo con `/ragnos`. |
+
+Cámbialas en `/config`, en las filas de Ragnos HUD (`ragnos-hud.clawd`, `ragnos-hud.palette` y `ragnos-hud.autoOpen`). El cambio se aplica sin reiniciar la sesión.
+
+<p align="center"><img src="assets/paletas.png" alt="Paleta neon a la izquierda y paleta sobria a la derecha" width="528"></p>
+
 ## Uso
 
-El panel se abre solo al empezar una sesión en terminales anchas. Si no aparece, ábrelo con `/ragnos`.
+El panel se abre solo al empezar una sesión en terminales anchas, salvo que desactives `autoOpen`. Si no aparece, ábrelo con `/ragnos`.
 
 Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (`✓ 6 hechos`, `○ 4 más`). Para dejar sitio al plan, se ocultan primero la caché, luego la rama, el contexto y los agentes, y también se recorta el objetivo. Lo urgente se oculta al final: el contexto desde el 85 % y la caché cuando le queda menos de una quinta parte de su duración. Si el panel es muy bajo, se quitan además la barra de progreso del plan, la línea de reinicios, la cabecera de límites y el título, para que nada quede fuera.
 

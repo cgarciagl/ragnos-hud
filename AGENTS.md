@@ -22,6 +22,7 @@ Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.
 - `config.ts`: medidas, tiempos, colores y símbolos. `plan-tool.ts`: la herramienta `plan` y `PLAN_PROMPT`.
 - `plan.ts` y `usage.ts`: funciones puras del plan, el texto y la proyección de uso.
 - `clawd.ts`: los fotogramas de Clawd, la mascota; funciones puras.
+- `options.ts`: las opciones de `userConfig` (en `plugin.json`). `register` las guarda al cargar; Claude Code recarga el módulo cuando cambian. Una opción nueva va en los dos sitios, en el README y en una prueba con `test(nombre, { options }, …)`.
 
 Los atoms (`$.state`) duran la sesión y sobreviven a `/reload-plugins`; lo que deba pasar a otras sesiones va también en `$.store` (como las lecturas del límite de 5 h). Las variables del módulo se reinician al recargar.
 

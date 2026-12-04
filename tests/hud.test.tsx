@@ -28,6 +28,7 @@ type World = {
   changed: number | null
   statusGate?: Promise<void>
   statusCalls: number
+  opens: number
 }
 
 // Los hooks de la prueba hacen de motor: nada más responde por debajo del plugin.
@@ -42,12 +43,16 @@ async function start($: Engine, on: On, changes: Partial<World> = {}) {
     agents: [],
     changed: 0,
     statusCalls: 0,
+    opens: 0,
     ...changes,
   }
   const clock = mock.clock(on, { now: NOW })
   on('command.register', () => ({ value: { command: 'ragnos' } }))
   on('tool.register', () => ({ value: { tool: PLAN_TOOL } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', () => {
+    world.opens++
+    return { value: { isPlaced: true } }
+  })
   on('session.usage', () => ({
     value: {
       startedAt: NOW,
@@ -641,6 +646,46 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y celebra el pla
   expect(has(rows, '▗▐▛███▜▌▖')).toBe(true)
   // Sigue por encima del pie: la rama y el resto no se mueven.
   expect(rows.findIndex(r => r.includes('▗▐▛'))).toBeLessThan(rows.findIndex(r => r.includes('caché')))
+})
+
+test('con clawd desactivado, Clawd no aparece aunque sobre alto', { options: { clawd: false } }, async ($, on) => {
+  await start($, on)
+  expect(has(await draw($), '▐▛███▜▌')).toBe(false)
+  await startTurn($)
+  expect((await draw($)).some(r => /[▘▝▛▜▐▌]/.test(r))).toBe(false)
+})
+
+test('la paleta sobria quita el acento del marco y los títulos', { options: { palette: 'sobria' } }, async ($, on) => {
+  await start($, on)
+  await publish($, 'Meta', [['Uno', 'in_progress']])
+  const rows = await draw($)
+  expect(has(rows, 'RAGNOS HUD')).toBe(true)
+  expect(has(rows, '▓▒░')).toBe(false)
+  const ui = await $.ui.mount({
+    plugin: 'ragnos-hud',
+    component: 'Pane',
+    requestId: 'ragnos-hud',
+    surface: 'terminal',
+    props: { title: 'RAGNOS', isFocused: false, bodyColumns: WIDTH, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  })
+  const colors = new Set((await ui.findAll({ type: 'Text' })).map(t => t.props.color))
+  await ui.unmount()
+  expect(colors.has('claude')).toBe(false)
+  expect(colors.has('promptBorder')).toBe(false)
+})
+
+test('con autoOpen desactivado, el panel solo se abre con /ragnos', { options: { autoOpen: false } }, async ($, on) => {
+  const { clock, world } = await start($, on)
+  expect(world.opens).toBe(0)
+  await $.command.run({ command: 'ragnos', args: '' } as never)
+  await clock.settle()
+  expect(world.opens).toBe(1)
+})
+
+test('por defecto, el panel se abre al empezar y usa la paleta neón', async ($, on) => {
+  const { world } = await start($, on)
+  expect(world.opens).toBe(1)
+  expect(has(await draw($), '▓▒░ RAGNOS HUD ░▒▓')).toBe(true)
 })
 
 test('cada fotograma de Clawd mide justo el ancho pedido', () => {

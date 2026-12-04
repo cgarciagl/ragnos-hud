@@ -1,13 +1,49 @@
 {
   "name": "ragnos-hud",
   "displayName": "Ragnos HUD",
-  "version": "0.10.5",
+  "version": "0.11.0",
   "description": "Ragnos HUD: panel lateral con los límites de uso, el plan en curso y el estado de la sesión",
   "icon": "./assets/icon.png",
   "homepage": "https://github.com/cgarciagl/ragnos-hud",
   "repository": "https://github.com/cgarciagl/ragnos-hud",
-  "keywords": ["hud", "panel", "usage", "rate-limits", "plan", "context", "cache", "cyberpunk"],
+  "keywords": [
+    "hud",
+    "panel",
+    "usage",
+    "rate-limits",
+    "plan",
+    "context",
+    "cache",
+    "cyberpunk"
+  ],
   "types": "./types/index.d.ts",
   "license": "MIT",
-  "author": { "name": "Carlos García Trujillo", "url": "https://github.com/cgarciagl" }
+  "author": {
+    "name": "Carlos García Trujillo",
+    "url": "https://github.com/cgarciagl"
+  },
+  "userConfig": {
+    "clawd": {
+      "type": "boolean",
+      "title": "Mostrar a Clawd",
+      "description": "Muestra la mascota animada cuando sobra alto en el panel.",
+      "default": true
+    },
+    "palette": {
+      "type": "string",
+      "title": "Paleta",
+      "description": "neon: marco y títulos en el color de acento del tema. sobria: grises, con color solo en los avisos.",
+      "options": [
+        "neon",
+        "sobria"
+      ],
+      "default": "neon"
+    },
+    "autoOpen": {
+      "type": "boolean",
+      "title": "Abrir el panel al empezar",
+      "description": "Abre el panel al empezar cada sesión. Si lo desactivas, ábrelo con /ragnos.",
+      "default": true
+    }
+  }
 }

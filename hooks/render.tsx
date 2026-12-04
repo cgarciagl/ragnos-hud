@@ -1,8 +1,9 @@
 import type { Color, EngineInterface, RenderInput } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
-import { ACTIVE, C, D1, D7, H5, HEADER, INNER, MARK, MIN_PLAN_ROWS, PAUSED, SIDEBAR_W } from './config'
+import { ACTIVE, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
 import { CLAWD_ROWS, clawdRows, isSparkle } from './clawd'
 import type { ClawdMood } from './clawd'
+import { hudOptions } from './options'
 import { isFinished, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
 import { readHud } from './state'
@@ -41,6 +42,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   } = await readHud($)
   const now = await $.clock.now()
   const W = SIDEBAR_W
+  const options = hudOptions()
+  const { colors: C, header: HEADER } = PALETTES[options.palette]
 
   const T = (txt: string, color: Color, o: { bold?: boolean } = {}) => (
     <Text color={color} bold={o.bold}>
@@ -57,9 +60,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // Bordes de la sección LÍMITES: gruesos y en el color de acento para distinguirla.
   const hot = (children: any) => (
     <Box width={W}>
-      {T('┃ ', C.accent, { bold: true })}
+      {T('┃ ', C.hot, { bold: true })}
       {children}
-      {T(' ┃', C.accent, { bold: true })}
+      {T(' ┃', C.hot, { bold: true })}
     </Box>
   )
   // Separador con un título a la izquierda y la duración del turno a la derecha, ambos opcionales.
@@ -131,7 +134,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   ]
   const limitsHead = '┣━┫ LÍMITES ┣'
   const limitsHeadLine = (
-    <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.accent, { bold: true })}</Box>
+    <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.hot, { bold: true })}</Box>
   )
   const resetLine =
     l5 || l7
@@ -294,7 +297,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     return edge(runs.map(({ text, color }) => T(text, color)))
   }
   const clawd =
-    bodyRows > 0 && spare >= CLAWD_ROWS + 1
+    options.clawd && bodyRows > 0 && spare >= CLAWD_ROWS + 1
       ? [edge(T(' '.repeat(INNER), C.text)), ...clawdRows(mood, t, INNER).map(clawdLine)]
       : []
   const total = 3 + limitsSection.length + planLines.length + clawd.length + footer.length
