@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.13.1] - 2026-12-04
+
+- Corrige una prueba del ánimo de Clawd: recién terminado el saludo, espera en reposo.
+
 ## [0.13.0] - 2026-12-04
 
 - Clawd se dibuja como pixel art a color, con el doble de detalle, y se anima a 5-8 cuadros por segundo mientras se ve. Las animaciones van por tiempo, así que su velocidad no depende del ritmo del panel.

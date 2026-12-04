@@ -739,7 +739,7 @@ test('el ánimo de Clawd sigue al turno, al plan y al uso', () => {
   const base = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: 60_000, sinceStartMs: 600_000 }
   expect(clawdMood(base)).toBe('idle')
   expect(clawdMood({ ...base, sinceTurnMs: null, sinceStartMs: 0 })).toBe('greet')
-  expect(clawdMood({ ...base, sinceTurnMs: null, sinceStartMs: GREET_MS })).toBe('play')
+  expect(clawdMood({ ...base, sinceTurnMs: null, sinceStartMs: GREET_MS })).toBe('idle')
   expect(clawdMood({ ...base, sinceTurnMs: PLAY_AFTER_MS })).toBe('play')
   expect(clawdMood({ ...base, isBusy: true })).toBe('work')
   expect(clawdMood({ ...base, isPlanDone: true })).toBe('cheer')
