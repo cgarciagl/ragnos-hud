@@ -10,14 +10,27 @@ Usa versionado semántico (`MAYOR.MENOR.PARCHE`):
 - **MENOR** (0.2.1 → 0.3.0): funciones nuevas (secciones, animaciones, comandos).
 - **MAYOR** (0.3.0 → 1.0.0): cambios incompatibles (por ejemplo, el formato del estado guardado).
 
-Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.ts`, sube también el `shape` de su atom en `hooks/register.tsx` (por ejemplo, `plan-1` → `plan-2`).
+Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.ts`, sube también el `shape` de su atom en `hooks/state.ts` (por ejemplo, `plan-1` → `plan-2`).
+
+## Estructura de `hooks/`
+
+- `register.tsx`: solo enlaza los eventos de Claude Code con las funciones de los demás archivos.
+- `state.ts`: los atoms y todo lo que los lee o cambia (consultas, temporizadores, turno, caché).
+- `render.tsx`: dibuja el panel a partir de `readHud`.
+- `config.ts`: medidas, tiempos, colores y símbolos. `plan-tool.ts`: la herramienta `plan` y `PLAN_PROMPT`.
+- `plan.ts` y `usage.ts`: funciones puras del plan, el texto y la proyección de uso.
+
+Claude Code impone dos reglas al repartir el código (si no, rechaza el módulo):
+
+- `read` y `update` solo se aceptan en el archivo que define el atom: desde otro archivo, llama a una función de `state.ts`.
+- Una función que recibe `$` desde otro archivo debe ser una declaración `function`, no una función flecha.
 
 ## Antes de hacer commit
 
 - Ejecuta `claude plugin validate .` si tienes Claude Code disponible. Si falla, Claude Code no carga el mod.
 - Llama a `$.env.get` siempre con el nombre de la variable como texto literal (`$.env.get('HOME')`), nunca con una variable o un helper: Claude Code rechaza el módulo completo.
 - Ejecuta las pruebas con `claude plugin test .`. Comprueban, entre otras cosas, el ancho de cada línea.
-- Comprueba que `hooks/register.tsx` compila, por ejemplo con `pnpm dlx esbuild hooks/register.tsx --loader:.tsx=tsx --jsx=preserve > /dev/null`.
+- Comprueba que el módulo compila con todo lo que importa, por ejemplo con `pnpm dlx esbuild hooks/register.tsx --bundle --external:claude-code --loader:.tsx=tsx --jsx=preserve --format=esm > /dev/null`.
 - Cada línea del panel debe medir exactamente 30 columnas (`SIDEBAR_W`). Pasa por `clean` todo texto que venga de fuera y no uses emojis como símbolos.
 - `PLAN_PROMPT` y la descripción de la herramienta `plan` ocupan contexto en todas las sesiones: mantenlos breves.
 - Si cambias lo que muestra el panel o cómo se instala, actualiza el `README.md`.

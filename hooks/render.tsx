@@ -1,0 +1,270 @@
+import type { Color, EngineInterface, RenderInput } from 'claude-code'
+import type { Limit, Plan, StepStatus } from '../types'
+import { ACTIVE, C, D1, D7, H5, HEADER, INNER, MARK, MIN_PLAN_ROWS, PAUSED, SIDEBAR_W } from './config'
+import { padTo, planRows, widthOf, wrap } from './plan'
+import type { PlanRow } from './plan'
+import { readHud } from './state'
+import { exhaustedIn, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
+
+// Duración corta: 3d04h, 2h05m o 7m.
+const dur = (ms: number) => {
+  const m = Math.max(0, Math.floor(ms / 60_000))
+  const d = Math.floor(m / 1440)
+  const hh = Math.floor((m % 1440) / 60)
+  return d ? `${d}d${String(hh).padStart(2, '0')}h` : hh ? `${hh}h${String(m % 60).padStart(2, '0')}m` : `${m}m`
+}
+// La del turno también cuenta los segundos mientras dura menos de una hora.
+const turnTime = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  return s >= 3600 ? dur(ms) : s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`
+}
+
+// Dibuja el panel con los valores guardados. Cada línea mide exactamente SIDEBAR_W columnas.
+export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
+  const { Box, Text } = $.ui.resolve(e)
+  const {
+    rateLimits,
+    currentPlan,
+    hit,
+    context,
+    life,
+    modelName,
+    paceSamples,
+    branchName,
+    changeCount,
+    agentCount,
+    lastTurn,
+    isBusy,
+    t,
+  } = await readHud($)
+  const now = await $.clock.now()
+  const W = SIDEBAR_W
+
+  const T = (txt: string, color: Color, o: { bold?: boolean } = {}) => (
+    <Text color={color} bold={o.bold}>
+      {txt}
+    </Text>
+  )
+  const edge = (children: any) => (
+    <Box width={W}>
+      {T('║ ', C.frame)}
+      {children}
+      {T(' ║', C.frame)}
+    </Box>
+  )
+  // Bordes de la sección LÍMITES: gruesos y en el color de acento para distinguirla.
+  const hot = (children: any) => (
+    <Box width={W}>
+      {T('┃ ', C.accent, { bold: true })}
+      {children}
+      {T(' ┃', C.accent, { bold: true })}
+    </Box>
+  )
+  // Separador con un título a la izquierda y la duración del turno a la derecha, ambos opcionales.
+  const rule = (title: string, time: string) => {
+    const start = title ? `╠═[ ${title} ]` : '╠'
+    const end = time ? '═╣' : '╣'
+    return (
+      <Box width={W}>
+        {T(start, title ? C.accent : C.frame, { bold: !!title })}
+        {T('═'.repeat(W - start.length - time.length - end.length), C.frame)}
+        {T(time, isBusy ? C.accent : C.label)}
+        {T(end, C.frame)}
+      </Box>
+    )
+  }
+  const frame = (l: string, r: string) => <Box width={W}>{T(l + '═'.repeat(W - 2) + r, C.frame)}</Box>
+  const bar = (fraction: number, len: number, color: Color) => {
+    const n = Math.round(Math.max(0, Math.min(1, fraction)) * len)
+    return [T('█'.repeat(n), color), T('░'.repeat(len - n), C.faint)]
+  }
+
+  // Barra de rate con "ritmo": un marcador ┃ indica cuánto de la ventana ha transcurrido.
+  //  - Consumo por detrás del tiempo: el tramo entre el relleno y el marcador sale ▒ (margen libre).
+  //  - Consumo por delante: lo que rebasa el marcador se pinta en ámbar/rojo (exceso).
+  // El % lleva ▲ (adelantado) o ▼ (con margen) respecto al ritmo esperado.
+  // Si la ventana ya se reinició, el % es de la anterior: se muestra -- hasta que lleguen datos nuevos.
+  const rateGauge = (label: string, l: Limit, windowMs: number) => {
+    const resets = resetOf(l)
+    const len = INNER - label.length - 1 - 6
+    const name = T(label + ' ', C.text, { bold: true })
+    if (resets <= now) return hot([name, T('░'.repeat(len), C.faint), T('-- '.padStart(6), C.label)])
+    const p = Math.min(100, l.percentUsed)
+    const elapsed = Number.isFinite(resets) ? Math.max(0, Math.min(1, 1 - (resets - now) / windowMs)) : NaN
+    const pace = Number.isFinite(elapsed) ? (p / 100 > elapsed ? '▲' : p / 100 < elapsed ? '▼' : '=') : ' '
+    const fill = Math.round((p / 100) * len)
+    const mark = Number.isFinite(elapsed) ? Math.min(len - 1, Math.round(elapsed * len)) : -1
+    const ahead = mark >= 0 && p / 100 > elapsed
+    const over = p >= 85 ? C.bad : C.warn
+    // Las celdas seguidas con el mismo aspecto van en un solo Text.
+    const runs: { cell: string; count: number; color: Color }[] = []
+    const add = (cell: string, color: Color) => {
+      const last = runs.at(-1)
+      if (last?.cell === cell && last.color === color) last.count++
+      else runs.push({ cell, count: 1, color })
+    }
+    for (let i = 0; i < len; i++) {
+      if (i === mark) add('┃', C.text)
+      else if (i < fill) add('█', ahead && i > mark ? over : C.ok)
+      else if (i < mark) add('▒', C.faint)
+      else add('░', C.faint)
+    }
+    const cells = runs.map(({ cell, count, color }) => T(cell.repeat(count), color, { bold: cell === '┃' }))
+    const pct = `${Math.round(p)}%${pace}`.padStart(6)
+    return hot([name, ...cells, T(pct, ahead ? over : C.ok, { bold: true })])
+  }
+
+  const resetIn = (l?: Limit) => {
+    const left = resetOf(l) - now
+    return left > 0 ? dur(left) : '--'
+  }
+
+  const l5 = rateLimits.find(l => l.kind === 'five_hour')
+  const l7 = rateLimits.find(l => l.kind === 'seven_day')
+  // En 7 días se usa el ritmo medio: el de la última hora no cuenta las pausas ni las noches.
+  const pace5 = recentPace(paceSamples, l5, now)
+  const exhausted = [
+    { label: '5h', ms: exhaustedIn(l5, now, { windowMs: H5, minElapsedMs: MIN_PROJECTION_MS, pace: pace5 }) },
+    { label: '7d', ms: exhaustedIn(l7, now, { windowMs: D7, minElapsedMs: D1, pace: null }) },
+  ]
+  const limitsHead = '┣━┫ LÍMITES ┣'
+  const limitsSection = [
+    <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.accent, { bold: true })}</Box>,
+    ...(l5 ? [rateGauge('5h', l5, H5)] : []),
+    ...(l7 ? [rateGauge('7d', l7, D7)] : []),
+    l5 || l7
+      ? hot([
+          T('↻ ', C.accent, { bold: true }),
+          T(`5h ${resetIn(l5)} · 7d ${resetIn(l7)}`.padEnd(INNER - 2), C.label),
+        ])
+      : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint)),
+    ...exhausted.flatMap(({ label, ms }) =>
+      ms === null ? [] : [hot(T(`▲ ${label} al 100% en ~${dur(ms)}`.padEnd(INNER), C.warn, { bold: true }))],
+    ),
+  ]
+
+  // Dato a la derecha del % de una barra.
+  type Extra = { text: string; color: Color }
+  const grownK = context ? Math.round((context.tokens - context.base) / 1000) : 0
+  const grown = grownK >= 1000 ? `${(grownK / 1000).toFixed(1)}M` : `${grownK}k`
+  const contextExtra: Extra | null = grownK > 0 ? { text: `+${grown}`, color: C.label } : null
+  // La caché solo sirve para el modelo que la creó: si se vuelve a él, la cuenta atrás reaparece.
+  const isOtherModel = !!life?.model && !!modelName && life.model !== modelName
+  const cacheLeftMs = life ? life.at + life.ttlMs - now : 0
+  const isCacheExpiring = !!life && !isOtherModel && cacheLeftMs > 0 && cacheLeftMs < life.ttlMs / 5
+  const cacheExtra = ((): Extra | null => {
+    if (!life) return null
+    if (cacheLeftMs <= 0) return { text: 'exp.', color: C.bad }
+    if (isOtherModel) return { text: 'mod.', color: C.bad }
+    const text = cacheLeftMs < 60_000 ? '<1m' : `${Math.floor(cacheLeftMs / 60_000)}m`
+    return { text, color: isCacheExpiring ? C.warn : C.label }
+  })()
+  // Si una barra lleva un dato extra, las dos le dejan sitio para quedar alineadas. El ancho mínimo evita
+  // que las barras cambien de tamaño a cada momento.
+  const extras = [contextExtra, cacheExtra].flatMap(extra => (extra ? [extra.text.length + 1] : []))
+  const extraWidth = extras.length ? Math.max(5, ...extras) : 0
+  const meter = (label: string, percent: number, color: Color, extra: Extra | null) => {
+    const pct = `${Math.round(percent)}%`.padStart(5)
+    return edge([
+      T(label, C.label),
+      ...bar(percent / 100, INNER - label.length - pct.length - extraWidth, color),
+      T(pct, color, { bold: true }),
+      T((extra ? ` ${extra.text}` : '').padEnd(extraWidth), extra?.color ?? C.label),
+    ])
+  }
+  const contextRow = ({ percent }: { percent: number }) =>
+    meter('ctx   ', percent, percent >= 85 ? C.bad : percent >= 70 ? C.warn : C.ok, contextExtra)
+  const cacheRow = (percent: number) =>
+    meter('caché ', percent, percent >= 80 ? C.ok : percent >= 50 ? C.warn : C.bad, cacheExtra)
+  const agentsRow = () => {
+    const text = agentCount === 1 ? '1 agente activo' : `${agentCount} agentes activos`
+    return edge([T('► ', C.accent, { bold: true }), T(padTo(text, INNER - 2), C.text)])
+  }
+  const branchRow = (name: string) => {
+    const label = 'rama  '
+    const count = changeCount === null ? ' ±?' : changeCount > 999 ? ' ±999+' : changeCount ? ` ±${changeCount}` : ''
+    const width = INNER - label.length - count.length
+    const text = wrap(name, width, 1).join('')
+    return edge([
+      T(label, C.label),
+      T(text, C.text),
+      T(count, changeCount === null ? C.label : C.warn),
+      T(padTo('', width - widthOf(text)), C.text),
+    ])
+  }
+  const agentsLine = agentCount > 0 ? agentsRow() : null
+  const contextLine = context ? contextRow(context) : null
+  const cacheLine = hit === null ? null : cacheRow(hit)
+  const branchLine = branchName ? branchRow(branchName) : null
+  // De más a menos importante, con lo urgente primero: si falta alto, se quitan desde el final.
+  const byPriority = new Set([
+    context && context.percent >= 85 ? contextLine : null,
+    isCacheExpiring ? cacheLine : null,
+    agentsLine,
+    contextLine,
+    branchLine,
+    cacheLine,
+  ])
+  byPriority.delete(null)
+
+  const stepLook = (status: StepStatus): { mark: string; markColor: Color; color: Color; bold: boolean } => {
+    if (status === 'done') return { mark: MARK.done, markColor: C.ok, color: C.label, bold: false }
+    if (status === 'pending') return { mark: MARK.pending, markColor: C.label, color: C.text, bold: false }
+    return isBusy
+      ? { mark: ACTIVE[t % ACTIVE.length]!, markColor: C.accent, color: C.text, bold: true }
+      : { mark: PAUSED, markColor: C.warn, color: C.text, bold: true }
+  }
+  const planRow = (row: PlanRow) => {
+    if (row.kind === 'summary') {
+      return [edge(T(padTo(`${MARK[row.status]} ${row.text}`, INNER), C.label))]
+    }
+    const look = stepLook(row.status)
+    return row.lines.map((line, i) =>
+      edge([
+        T(i === 0 ? look.mark + ' ' : '  ', look.markColor, { bold: true }),
+        T(padTo(line, INNER - 2), look.color, { bold: look.bold }),
+      ]),
+    )
+  }
+  const turnMs = lastTurn && (lastTurn.durationMs ?? now - lastTurn.startedAt)
+  const time = turnMs === null ? '' : ` ${turnTime(turnMs)} `
+  // `room`: filas disponibles para toda la sección. Si faltan, primero se recorta el objetivo.
+  const planSection = ({ goal, steps }: Plan, room: number) => {
+    const done = steps.filter(s => s.status === 'done').length
+    const count = ` ${done}/${steps.length}`
+    const isDone = done === steps.length
+    const goalLines = room >= 10 ? 2 : room >= 6 ? 1 : 0
+    const goalRows = wrap(goal, INNER, goalLines).map(line => edge(T(padTo(line, INNER), C.text, { bold: true })))
+    return [
+      rule('PLAN', time),
+      ...goalRows,
+      edge([
+        ...bar(done / steps.length, INNER - count.length, isDone ? C.ok : C.accent),
+        T(count, isDone ? C.ok : C.text, { bold: true }),
+      ]),
+      ...planRows(steps, INNER - 2, room - 2 - goalRows.length).flatMap(planRow),
+    ]
+  }
+
+  // Filas fijas: marco (2), cabecera (1) y límites. El pie usa lo que sobra tras reservar las del plan.
+  const bodyRows = e.props.scroll.bodyRows
+  const room = (bodyRows > 0 ? bodyRows : Infinity) - 3 - limitsSection.length
+  const kept = [...byPriority].slice(0, Math.max(0, room - 1 - (currentPlan ? MIN_PLAN_ROWS : 0)))
+  // El orden en pantalla es fijo, aunque cambie la prioridad.
+  const shown = [agentsLine, contextLine, cacheLine, branchLine].filter(row => kept.includes(row))
+  // La duración va en la cabecera del plan o, si no hay plan, en el separador del pie.
+  const hasFooter = shown.length > 0 || (!currentPlan && time !== '')
+  const footer = hasFooter ? [rule('', currentPlan ? '' : time), ...shown] : []
+  const left = Math.floor((INNER - HEADER.length) / 2)
+
+  return (
+    <Box flexDirection="column" width={W} flexShrink={0} flexGrow={0}>
+      {frame('╔', '╗')}
+      {edge(T((' '.repeat(left) + HEADER).padEnd(INNER), C.accent, { bold: true }))}
+      {limitsSection}
+      {currentPlan ? planSection(currentPlan, room - footer.length) : null}
+      {footer}
+      {frame('╚', '╝')}
+    </Box>
+  )
+}

@@ -1,0 +1,252 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Timer, TurnUsage, VcsWorkingCopy } from 'claude-code'
+import type { CacheLife, ContextUse, Limit, Plan, Turn } from '../types'
+import {
+  ACTIVE_AGENT,
+  AGENTS_MS,
+  BLINK_MS,
+  CACHE_1H,
+  CACHE_5M,
+  SECOND_MS,
+  WAITING_AGENTS_MS,
+} from './config'
+import { clean, isFinished } from './plan'
+import { addSample, resetOf } from './usage'
+
+// --- Valores que lee el panel. Cada escritura lo redibuja. ---
+// Claude Code solo acepta read y update en el archivo que define el atom: todo acceso pasa por aquí.
+
+export const limits = atom({ plugin: 'ragnos-hud', key: 'limits' } as const, [], { shape: 'limits-1' })
+export const plan = atom({ plugin: 'ragnos-hud', key: 'plan' } as const, null, { shape: 'plan-1' })
+export const cacheHit = atom({ plugin: 'ragnos-hud', key: 'cacheHit' } as const, null, { shape: 'cacheHit-1' })
+export const cacheLife = atom({ plugin: 'ragnos-hud', key: 'cacheLife' } as const, null, { shape: 'cacheLife-2' })
+// El modelo de la sesión, como lo muestra /model; null si no se pudo saber.
+export const model = atom({ plugin: 'ragnos-hud', key: 'model' } as const, null, { shape: 'model-1' })
+// Lecturas del límite de 5 h en la última hora, para la proyección.
+export const samples = atom({ plugin: 'ragnos-hud', key: 'samples' } as const, [], { shape: 'samples-1' })
+export const contextUsed = atom({ plugin: 'ragnos-hud', key: 'contextUsed' } as const, null, { shape: 'contextUsed-3' })
+export const branch = atom({ plugin: 'ragnos-hud', key: 'branch' } as const, null, { shape: 'branch-1' })
+// Archivos con cambios sin commit; null si no se pudo saber.
+export const changes = atom({ plugin: 'ragnos-hud', key: 'changes' } as const, 0, { shape: 'changes-1' })
+export const turn = atom({ plugin: 'ragnos-hud', key: 'turn' } as const, null, { shape: 'turn-1' })
+export const agents = atom({ plugin: 'ragnos-hud', key: 'agents' } as const, 0)
+export const busy = atom({ plugin: 'ragnos-hud', key: 'busy' } as const, false)
+export const tick = atom({ plugin: 'ragnos-hud', key: 'tick' } as const, 0)
+
+// --- Temporizadores y consultas: estado propio del módulo, que se pierde al recargarlo. ---
+
+// Temporizador que puede cambiar de ritmo. Con `null` se detiene.
+type Pulse = { timer?: Timer; ms: number | null }
+function setPulse($: EngineInterface, pulse: Pulse, ms: number | null, fn: () => void) {
+  if (pulse.ms === ms) return
+  pulse.timer?.cancel()
+  pulse.timer = ms === null ? undefined : $.clock.every(ms, fn)
+  pulse.ms = ms
+}
+
+const redrawPulse: Pulse = { ms: null }
+const agentsPulse: Pulse = { ms: null }
+let isCheckingChanges = false
+// Consulta de cambios pedida mientras había otra en marcha.
+let queuedCheck: { copy: VcsWorkingCopy | null } | undefined
+// Entrada acumulada de las respuestas del turno en curso.
+let turnInput = { turnId: '', cached: 0, sent: 0 }
+
+// Suma la entrada de una respuesta a la del turno; si el turno es otro, empieza de cero.
+function addTurnInput(turnId: string, input: { cached: number; sent: number }) {
+  const before = turnInput.turnId === turnId ? turnInput : { cached: 0, sent: 0 }
+  turnInput = { turnId, cached: before.cached + input.cached, sent: before.sent + input.sent }
+  return turnInput
+}
+
+// Las funciones que reciben $ desde otro archivo deben ser declaraciones `function`: Claude Code no sigue
+// $ hacia funciones flecha importadas y rechaza el módulo.
+export function redraw($: EngineInterface) {
+  void update($, tick, n => (n + 1) % 1_000_000)
+}
+
+async function setContext($: EngineInterface, { percent, tokens }: { percent?: number; tokens?: number }) {
+  await update($, contextUsed, (last): ContextUse | null =>
+    percent === undefined || tokens === undefined
+      ? null
+      : { percent, tokens, base: Math.min(last?.base ?? tokens, tokens) },
+  )
+}
+
+export function currentModel($: EngineInterface) {
+  return $.session.model().catch(() => null)
+}
+
+async function refreshModel($: EngineInterface) {
+  const name = await currentModel($)
+  await update($, model, () => name)
+}
+
+async function refreshUsage($: EngineInterface) {
+  const { context, rateLimits } = await $.session.usage()
+  await update($, limits, () => rateLimits)
+  await setContext($, context)
+  return rateLimits
+}
+
+// Solo tras una respuesta: es cuando los límites están al día.
+async function sampleUsage($: EngineInterface) {
+  const l5 = (await refreshUsage($)).find(l => l.kind === 'five_hour')
+  const at = await $.clock.now()
+  const resetsAt = resetOf(l5)
+  if (l5 && resetsAt > at) await update($, samples, list => addSample(list, { at, percent: l5.percentUsed, resetsAt }))
+}
+
+// Sin rama (detached HEAD) se muestra el commit. Fuera de un repositorio, o si falla, nada.
+export async function refreshBranch($: EngineInterface, canQueue = false) {
+  const copy = await $.vcs.detect({ path: '.' }).catch(() => null)
+  const name = copy?.branch ?? (copy?.revision ? `@${copy.revision.slice(0, 7)}` : '')
+  await update($, branch, () => clean(name) || null)
+  await refreshChanges($, copy, canQueue)
+}
+
+// Se usa vcs.status y no vcs.diff, que en Windows cuenta como cambios los finales de línea CRLF.
+// En un repositorio grande puede tardar, así que nunca hay dos consultas a la vez. Si Claude pudo cambiar
+// algo mientras tanto (`canQueue`), se repite al acabar. El temporizador no la repite, para no consultar
+// sin parar.
+async function refreshChanges($: EngineInterface, copy: VcsWorkingCopy | null, canQueue: boolean) {
+  if (isCheckingChanges) {
+    if (canQueue) queuedCheck = { copy }
+    return
+  }
+  isCheckingChanges = true
+  const status = copy && (await $.vcs.status({ path: copy.root, vcs: copy.vcs }).catch(() => null))
+  await update($, changes, () => status?.changes?.length ?? null)
+  isCheckingChanges = false
+  const queued = queuedCheck
+  queuedCheck = undefined
+  if (queued) await refreshChanges($, queued.copy, false)
+}
+
+// Los subagentes en segundo plano pueden seguir tras el turno: se consultan hasta que no quede ninguno,
+// y con menos frecuencia si todos están en espera.
+export async function refreshAgents($: EngineInterface) {
+  const all = await $.agent.list().catch(() => [])
+  const active = all.filter(a => ACTIVE_AGENT.includes(a.status))
+  await update($, agents, () => active.length)
+  const areWaiting = active.every(a => a.status === 'waiting')
+  const ms = active.length === 0 ? null : areWaiting ? WAITING_AGENTS_MS : AGENTS_MS
+  setPulse($, agentsPulse, ms, () => void refreshAgents($))
+}
+
+export function refreshAll($: EngineInterface) {
+  void refreshUsage($)
+  void refreshModel($)
+  void refreshBranch($)
+  void refreshAgents($)
+}
+
+// Durante un turno, el panel se redibuja cada segundo por la duración, o más seguido si hay un paso
+// parpadeando.
+export async function syncRedraw($: EngineInterface) {
+  const isWorking = await read($, busy)
+  const current = await read($, plan)
+  const isBlinking = current?.steps.some(s => s.status === 'in_progress')
+  setPulse($, redrawPulse, isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : null, () => redraw($))
+}
+
+export async function changePlan($: EngineInterface, change: (current: Plan | null) => Plan | null) {
+  await update($, plan, change)
+  await syncRedraw($)
+}
+
+function inputOf(usage: TurnUsage) {
+  const cached = usage.cache_read_input_tokens
+  return { cached, sent: usage.input_tokens + cached + usage.cache_creation_input_tokens }
+}
+
+// Si escribió con las dos duraciones, cuenta la más corta. Si solo leyó, sigue la de la última escritura.
+async function renewCache($: EngineInterface, usage: TurnUsage, sent: { at: number; model: string | null }) {
+  if (usage.cache_read_input_tokens + usage.cache_creation_input_tokens === 0) return
+  const written = usage.ephemeral_5m_input_tokens ? CACHE_5M : usage.ephemeral_1h_input_tokens ? CACHE_1H : undefined
+  await update($, cacheLife, (last): CacheLife | null => {
+    const ttlMs = written ?? last?.ttlMs
+    return ttlMs === undefined ? null : { ...sent, ttlMs }
+  })
+}
+
+async function showCache($: EngineInterface, { cached, sent }: { cached: number; sent: number }) {
+  if (sent > 0) await update($, cacheHit, () => (cached / sent) * 100)
+}
+
+// --- Cambios que piden los eventos de la sesión y del turno. ---
+
+// Un turno que no terminó (la sesión se cerró a medias) no se arrastra a la nueva.
+export async function startSession($: EngineInterface) {
+  await update($, busy, () => false)
+  await update($, turn, last => (last?.durationMs === undefined ? null : last))
+}
+
+export async function clearConversation($: EngineInterface) {
+  await update($, busy, () => false)
+  await update($, cacheHit, () => null)
+  await update($, cacheLife, () => null)
+  await update($, contextUsed, () => null)
+  await update($, turn, () => null)
+  await changePlan($, () => null)
+}
+
+export async function measure($: EngineInterface, rateLimits: Limit[], context: { percent?: number; tokens?: number }) {
+  await update($, limits, () => rateLimits)
+  await setContext($, context)
+}
+
+export async function forgetCache($: EngineInterface) {
+  await update($, cacheLife, () => null)
+}
+
+// `hasText`: el turno empieza con un mensaje de la persona.
+export async function startTurn($: EngineInterface, hasText: boolean) {
+  const startedAt = await $.clock.now()
+  await update($, turn, (): Turn => ({ startedAt }))
+  await update($, contextUsed, last => last && { ...last, base: last.tokens })
+  await update($, busy, () => true)
+  // Un plan terminado se queda a la vista hasta el siguiente mensaje.
+  await changePlan($, current => (current && hasText && isFinished(current) ? null : current))
+}
+
+// `sent`: cuándo y con qué modelo se envió la petición de la respuesta.
+export async function recordResponse(
+  $: EngineInterface,
+  turnId: string,
+  usage: TurnUsage,
+  sent: { at: number; model: string | null },
+) {
+  await update($, model, () => sent.model)
+  await renewCache($, usage, sent)
+  await showCache($, addTurnInput(turnId, inputOf(usage)))
+  void sampleUsage($)
+}
+
+export async function completeTurn($: EngineInterface, durationMs: number, usage: TurnUsage | undefined) {
+  await update($, turn, (last): Turn => ({ startedAt: last?.startedAt ?? 0, durationMs }))
+  await update($, busy, () => false)
+  await syncRedraw($)
+  // Si se interrumpe una herramienta, no hay otra respuesta que actualice la rama y los cambios.
+  void refreshBranch($, true)
+  if (usage) await showCache($, inputOf(usage))
+}
+
+// Todo lo que dibuja el panel, leído de una vez.
+export async function readHud($: EngineInterface) {
+  return {
+    rateLimits: await read($, limits),
+    currentPlan: await read($, plan),
+    hit: await read($, cacheHit),
+    context: await read($, contextUsed),
+    life: await read($, cacheLife),
+    modelName: await read($, model),
+    paceSamples: await read($, samples),
+    branchName: await read($, branch),
+    changeCount: await read($, changes),
+    agentCount: await read($, agents),
+    lastTurn: await read($, turn),
+    isBusy: await read($, busy),
+    t: await read($, tick),
+  }
+}

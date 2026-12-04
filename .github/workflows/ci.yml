@@ -40,5 +40,5 @@ jobs:
       - name: claude plugin test
         run: claude plugin test .
 
-      - name: Compilar hooks/register.tsx
-        run: npx --yes esbuild hooks/register.tsx --loader:.tsx=tsx --jsx=preserve > /dev/null
+      - name: Compilar hooks/register.tsx y lo que importa
+        run: npx --yes esbuild hooks/register.tsx --bundle --external:claude-code --loader:.tsx=tsx --jsx=preserve --format=esm > /dev/null
