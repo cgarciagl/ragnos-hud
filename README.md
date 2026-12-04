@@ -2,12 +2,12 @@
 
 Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra cómo vas con tus límites de uso, en qué está trabajando Claude y el estado de la sesión.
 
-- **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio. Si una ventana ya se reinició y aún no hay datos nuevos, muestra `--`.
+- **Límites:** barras de uso de las ventanas de 5 h y 7 días, con un marcador `┃` del tiempo transcurrido para saber si vas por delante (▲) o por detrás (▼) del ritmo esperado, y cuánto falta para cada reinicio. Lo consumido por delante del ritmo se pinta en color de aviso, o de error desde el 85 %. Si una ventana ya se reinició y aún no hay datos nuevos, muestra `--`.
 - **Proyección:** si vas a agotar una ventana antes de su reinicio, una línea más lo avisa (`▲ 5h al 100% en ~1h20m`). Es una estimación. La de 5 h usa el ritmo de la última hora o, si hay menos de 30 minutos de lecturas, el ritmo medio de la ventana, y no aparece en los primeros 30 minutos. Las lecturas se comparten entre sesiones, así que una sesión nueva no empieza de cero. La de 7 días usa siempre el ritmo medio y no aparece el primer día.
 - **Plan:** el objetivo, el progreso y los pasos de la tarea actual. Solo aparece cuando hay un plan.
-- **Duración del turno:** cuánto lleva el turno actual o cuánto duró el último. Está en la cabecera del plan o, si no hay plan, en el separador de debajo de los límites.
+- **Duración del turno:** cuánto lleva el turno actual o cuánto duró el último. Está en la cabecera del plan o, si no hay plan, en el separador del pie, encima del contexto y la rama.
 - **Agentes:** cuántos subagentes y compañeros de equipo siguen activos, incluidos los que esperan algo. Solo aparece si hay alguno.
-- **Contexto (`ctx`):** el % de la ventana de contexto en uso y cuántos tokens creció en el turno actual o en el último (`42% +12k`). Si creció menos de unos 500 tokens, no aparece el dato; si se compacta, se cuenta desde el valor más bajo. Pasa a color de aviso al 70 % y de error al 85 %. Aparece con la primera respuesta de Claude y se actualiza con cada una.
+- **Contexto (`ctx`):** el % de la ventana de contexto en uso y cuántos tokens creció en el turno actual o en el último (`42% +12k`). Si creció menos de unos 500 tokens, no aparece el dato; si se compacta, se cuenta desde el valor más bajo. Pasa a color de aviso al 70 % y de error al 85 %. Aparece en cuanto Claude Code informa del contexto en uso y se actualiza con cada respuesta y cada 30 segundos.
 - **Caché:** una barra con el % de la entrada del turno actual (o del último) que se leyó de la caché. Aparece con la primera respuesta de Claude y se actualiza con cada una. A la derecha, cuánto falta para que caduque (`48m`) o `exp.` si ya caducó: entonces, el siguiente mensaje probablemente tendrá que procesar otra vez todo el contexto. Si cambias de modelo, pone `mod.`, porque la caché solo sirve para el modelo que la creó; puede tardar hasta 30 segundos en aparecer, y si vuelves al modelo anterior antes de que caduque, reaparece el tiempo. El tiempo se quita al compactar la conversación, hasta la siguiente respuesta.
 - **Rama:** en el último renglón, la rama de git de la carpeta de la sesión, o el commit (`@23d63db`) si no hay ninguna activa, y cuántos archivos tienen cambios sin commit (`main ±3`). Una carpeta nueva cuenta como un solo cambio, y un archivo renombrado, como dos. Sin número no hay cambios, y `±?` significa que no se pudo saber. Se actualiza cada 30 segundos, cada vez que Claude consulta al modelo y al acabar el turno. Fuera de un repositorio no aparece.
 - **Clawd:** si sobra alto en el panel, aparece la mascota de Claude Code encima del pie. Mientras Claude trabaja, camina de un lado a otro mirando hacia donde va y parpadea de vez en cuando; al acabar con el plan terminado, levanta los brazos entre destellos; el resto del tiempo espera quieto en el centro. Es lo primero que se oculta si falta sitio.
@@ -70,6 +70,17 @@ La nueva versión se carga en la siguiente sesión, o al instante con `/reload-p
 El panel se abre solo al empezar una sesión en terminales anchas. Si no aparece, ábrelo con `/ragnos`.
 
 Si la terminal es baja, el paso en curso sigue visible y los demás se resumen (`✓ 6 hechos`, `○ 4 más`). Para dejar sitio al plan, se ocultan primero la caché, luego la rama, el contexto y los agentes, y también se recorta el objetivo. Lo urgente se oculta al final: el contexto desde el 85 % y la caché cuando le queda menos de una quinta parte de su duración. Si el panel es muy bajo, se quitan además la barra de progreso del plan, la línea de reinicios, la cabecera de límites y el título, para que nada quede fuera.
+
+## Desarrollo
+
+Las reglas para cambiar el código están en [AGENTS.md](AGENTS.md). Antes de cada commit:
+
+```
+claude plugin validate .
+claude plugin test .
+```
+
+Cada commit debe subir `version` en `.claude-plugin/plugin.json`, porque `claude plugin update` solo compara ese número. La CI de GitHub repite estas comprobaciones en cada push a `main` y en cada PR.
 
 ## Limitaciones
 
