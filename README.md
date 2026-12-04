@@ -20,6 +20,25 @@ Todos los datos se obtienen de Claude Code. El panel no lee tus logs.
 
 El plugin no se conecta a ningún servicio, no lee ni escribe archivos y no ejecuta comandos. Lo único que guarda fuera de la sesión son las lecturas del límite de 5 h de la última hora (hora y porcentaje), en el almacén local que Claude Code da a cada plugin, para que la proyección no empiece de cero en una sesión nueva.
 
+### Qué envía y qué cambia
+
+El panel es un mod (`hooks/register.tsx`) que solo usa operaciones de Claude Code. No hace peticiones de red propias.
+
+| Qué envía | A dónde |
+| --- | --- |
+| La instrucción del plan (unas 250 palabras, en inglés) y la definición de la herramienta `plan` | Al modelo, dentro de cada petición de la sesión principal, como el resto del system prompt y las herramientas. Solo si la herramienta `plan` está disponible. |
+| Las lecturas del límite de 5 h de la última hora (hora y porcentaje) | Al almacén local del plugin en tu equipo (`$.store`), que comparten tus sesiones. No sale de tu equipo. |
+
+Lo demás solo lo lee: el uso y los límites de la sesión (`$.session.usage`), el modelo (`$.session.model`), los subagentes activos (`$.agent.list`), y la rama y los archivos con cambios de la carpeta de la sesión (`$.vcs.detect` y `$.vcs.status`, que consultan git sin cambiar nada).
+
+Cómo trata cada evento:
+
+- **`turn.step`:** no cambia la petición al modelo ni su respuesta, y no añade ni cambia llamadas a herramientas. Deja pasar la petición, lee de la respuesta cuántos tokens de entrada vinieron de la caché y la devuelve tal cual. Usa `turn.step` porque es el único evento con el uso de cada respuesta; con `turn.complete` la caché y el contexto no se verían durante un turno largo.
+- **`prompt.compose`:** añade la instrucción del plan al final del system prompt. No cambia ni quita nada más.
+- **`tool.call` de `plan`:** responde él mismo a la herramienta `plan`, que es del propio plugin y solo cambia lo que muestra el panel. No sustituye a ninguna otra herramienta.
+- **`tool.call` de `TodoWrite`, `TaskCreate` y `TaskUpdate`:** dejan que la herramienta se ejecute y devuelven su resultado sin cambios; solo leen las tareas para mostrarlas en el plan.
+- **`turn.start`, `turn.complete`, `session.*` y `command.run` de `/ragnos`:** solo actualizan o abren el panel.
+
 ## El plan
 
 | Símbolo | Significado |

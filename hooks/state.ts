@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Timer, TurnUsage, VcsWorkingCopy } from 'claude-code'
+import type { EngineInterface, TurnUsage, VcsWorkingCopy } from 'claude-code'
 import type { CacheLife, ContextUse, Limit, Plan, Sample, Turn } from '../types'
 import {
   ACTIVE_AGENT,
@@ -7,6 +7,7 @@ import {
   BLINK_MS,
   CACHE_1H,
   CACHE_5M,
+  REFRESH_MS,
   SECOND_MS,
   WAITING_AGENTS_MS,
 } from './config'
@@ -35,17 +36,40 @@ export const tick = atom({ plugin: 'ragnos-hud', key: 'tick' } as const, 0)
 
 // --- Temporizadores y consultas: estado propio del módulo, que se pierde al recargarlo. ---
 
-// Temporizador que puede cambiar de ritmo. Con `null` se detiene.
-type Pulse = { timer?: Timer; ms: number | null }
-function setPulse($: EngineInterface, pulse: Pulse, ms: number | null, fn: () => void) {
+// Temporizador que puede cambiar de ritmo. Con `null` se detiene. Es un bucle de $.clock.sleep y no un
+// $.clock.every con una función flecha, porque el directorio de plugins solo acepta $ como argumento entero
+// de una función declarada. Cada cambio de ritmo empieza otra vuelta (`run`); la anterior acaba al despertar.
+type PulseJob = 'refresh' | 'redraw' | 'agents'
+type Pulse = { job: PulseJob; ms: number | null; run: number }
+
+function setPulse($: EngineInterface, pulse: Pulse, ms: number | null) {
   if (pulse.ms === ms) return
-  pulse.timer?.cancel()
-  pulse.timer = ms === null ? undefined : $.clock.every(ms, fn)
   pulse.ms = ms
+  pulse.run += 1
+  if (ms !== null) void pulseLoop($, pulse, pulse.run).catch(() => undefined)
 }
 
-const redrawPulse: Pulse = { ms: null }
-const agentsPulse: Pulse = { ms: null }
+async function pulseLoop($: EngineInterface, pulse: Pulse, run: number) {
+  while (pulse.run === run && pulse.ms !== null) {
+    await $.clock.sleep(pulse.ms)
+    if (pulse.run !== run) return
+    // Sin esperar al trabajo, para que el ritmo no se retrase si una consulta tarda.
+    void runPulse($, pulse.job)
+  }
+}
+
+async function runPulse($: EngineInterface, job: PulseJob) {
+  if (job === 'agents') return refreshAgents($)
+  if (job === 'redraw') return redraw($)
+  // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
+  refreshAll($)
+  void syncRedraw($)
+  redraw($)
+}
+
+const refreshPulse: Pulse = { job: 'refresh', ms: null, run: 0 }
+const redrawPulse: Pulse = { job: 'redraw', ms: null, run: 0 }
+const agentsPulse: Pulse = { job: 'agents', ms: null, run: 0 }
 let isCheckingChanges = false
 // Consulta de cambios pedida mientras había otra en marcha.
 let queuedCheck: { copy: VcsWorkingCopy | null } | undefined
@@ -153,7 +177,12 @@ export async function refreshAgents($: EngineInterface) {
   await update($, agents, () => active.length)
   const areWaiting = active.every(a => a.status === 'waiting')
   const ms = active.length === 0 ? null : areWaiting ? WAITING_AGENTS_MS : AGENTS_MS
-  setPulse($, agentsPulse, ms, () => void refreshAgents($))
+  setPulse($, agentsPulse, ms)
+}
+
+// Empieza la actualización periódica de todo el panel. Si ya está en marcha, no hace nada.
+export function startRefresh($: EngineInterface) {
+  setPulse($, refreshPulse, REFRESH_MS)
 }
 
 export function refreshAll($: EngineInterface) {
@@ -169,7 +198,7 @@ export async function syncRedraw($: EngineInterface) {
   const isWorking = await read($, busy)
   const current = await read($, plan)
   const isBlinking = current?.steps.some(s => s.status === 'in_progress')
-  setPulse($, redrawPulse, isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : null, () => redraw($))
+  setPulse($, redrawPulse, isWorking ? (isBlinking ? BLINK_MS : SECOND_MS) : null)
 }
 
 export async function changePlan($: EngineInterface, change: (current: Plan | null) => Plan | null) {

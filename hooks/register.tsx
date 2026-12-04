@@ -1,5 +1,5 @@
-import type { Register, Timer } from 'claude-code'
-import { PANE, REFRESH_MS, SIDEBAR_W } from './config'
+import type { Register } from 'claude-code'
+import { PANE, SIDEBAR_W } from './config'
 import { addTask, replacePlan, updateTask } from './plan'
 import { hudOptions, setOptions } from './options'
 import { PLAN_PROMPT, PLAN_SPEC, PLAN_TOOL } from './plan-tool'
@@ -13,18 +13,15 @@ import {
   loadSamples,
   measure,
   recordResponse,
-  redraw,
   refreshAgents,
   refreshAll,
   refreshBranch,
+  startRefresh,
   startSession,
   startTurn,
-  syncRedraw,
 } from './state'
 
 // Solo enlaza los eventos de Claude Code: el estado está en state.ts y el dibujo en render.tsx.
-
-let refreshTimer: Timer | undefined
 
 export const register: Register = (on, options) => {
   setOptions(options)
@@ -36,12 +33,7 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'ragnos', description: 'Abre el panel Ragnos HUD: límites de uso, plan y estado de la sesión' })
     if (hudOptions().autoOpen) void $.ui.open({ id: PANE, title: 'RAGNOS', columns: SIDEBAR_W })
     refreshAll($)
-    // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
-    refreshTimer ??= $.clock.every(REFRESH_MS, () => {
-      refreshAll($)
-      void syncRedraw($)
-      redraw($)
-    })
+    startRefresh($)
     return next(e)
   })
 
