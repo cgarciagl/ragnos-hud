@@ -303,6 +303,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // Las celdas seguidas con los mismos colores van en un solo Text. Los bloques de cuadrante van cada uno en
   // un Box de una columna: la fuente monoespaciada del escritorio puede no tenerlos y, sin él, desplazan la fila.
   const isLoose = (ch: string) => ch !== ' ' && ch !== '█'
+  const isPainted = e.surface !== 'terminal'
   const clawdLine = (row: Cell[]) => {
     const runs: { text: string; color: Color | null; bg: Color | null; loose: boolean }[] = []
     for (const cell of row) {
@@ -315,12 +316,27 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     }
     return edge(
       runs.map(({ text, color, bg, loose }) => {
+        // Fuera de la terminal el glifo no llena el alto de la fila y deja rayas: los bloques llenos se pintan
+        // como fondo de un Box, y el fondo de un cuadrante también va en su Box, que sí ocupa la fila entera.
+        if (isPainted && text[0] === '█' && color) {
+          return (
+            <Box width={text.length} backgroundColor={color}>
+              <Text>{' '.repeat(text.length)}</Text>
+            </Box>
+          )
+        }
         const run = (
-          <Text color={color ?? C.label} backgroundColor={bg ?? undefined}>
+          <Text color={color ?? C.label} backgroundColor={isPainted ? undefined : (bg ?? undefined)}>
             {text}
           </Text>
         )
-        return loose ? <Box width={1}>{run}</Box> : run
+        return loose ? (
+          <Box width={1} backgroundColor={isPainted ? (bg ?? undefined) : undefined}>
+            {run}
+          </Box>
+        ) : (
+          run
+        )
       }),
     )
   }

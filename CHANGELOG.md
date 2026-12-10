@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.13.4] - 2026-12-10
+
+- En la app de escritorio Clawd se pinta con bloques de fondo que llenan cada fila, sin las rayas blancas entre renglones.
+
 ## [0.13.3] - 2026-12-10
 
 - En la app de escritorio el panel usa la fuente monoespaciada, así que el marco, las barras y el plan quedan alineados como en la terminal.

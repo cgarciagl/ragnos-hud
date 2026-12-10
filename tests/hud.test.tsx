@@ -98,12 +98,12 @@ async function start($: Engine, on: On, changes: Partial<World> = {}) {
   return { clock, world }
 }
 
-async function draw($: Engine, bodyRows = 40) {
+async function draw($: Engine, bodyRows = 40, surface: 'terminal' | 'desktop' = 'terminal') {
   const ui = await $.ui.mount({
     plugin: 'ragnos-hud',
     component: 'Pane',
     requestId: 'ragnos-hud',
-    surface: 'terminal',
+    surface,
     props: {
       title: 'RAGNOS',
       isFocused: false,
@@ -641,6 +641,8 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
   // Recién empezada la sesión, entra y saluda; solo si cabe.
   expect(sprite(await draw($))).not.toBe('')
   expect(sprite(await draw($, 10))).toBe('')
+  // En el escritorio Clawd se pinta con fondos y las filas siguen midiendo el ancho del panel.
+  expect((await draw($, 40, 'desktop')).length).toBe((await draw($)).length)
   for (let height = 8; height <= 40; height++) {
     expect((await draw($, height)).length, `alto ${height}`).toBeLessThanOrEqual(height)
   }
