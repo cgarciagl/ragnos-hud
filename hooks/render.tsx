@@ -300,22 +300,28 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const mood = clawdMood(clawdState)
   // Dormido se ve apagado.
   const inkColor = (ink: Cell['fg']) => (ink === null ? null : mood === 'sleep' && ink === 'body' ? C.label : INK[ink])
-  // Las celdas seguidas con los mismos colores van en un solo Text.
+  // Las celdas seguidas con los mismos colores van en un solo Text. Los bloques de cuadrante van cada uno en
+  // un Box de una columna: la fuente monoespaciada del escritorio puede no tenerlos y, sin él, desplazan la fila.
+  const isLoose = (ch: string) => ch !== ' ' && ch !== '█'
   const clawdLine = (row: Cell[]) => {
-    const runs: { text: string; color: Color | null; bg: Color | null }[] = []
+    const runs: { text: string; color: Color | null; bg: Color | null; loose: boolean }[] = []
     for (const cell of row) {
       const color = inkColor(cell.fg)
       const bg = cell.ch === ' ' ? null : inkColor(cell.bg)
+      const loose = isLoose(cell.ch)
       const last = runs.at(-1)
-      if (last && last.color === color && last.bg === bg) last.text += cell.ch
-      else runs.push({ text: cell.ch, color, bg })
+      if (last && !loose && !last.loose && last.color === color && last.bg === bg) last.text += cell.ch
+      else runs.push({ text: cell.ch, color, bg, loose })
     }
     return edge(
-      runs.map(({ text, color, bg }) => (
-        <Text color={color ?? C.label} backgroundColor={bg ?? undefined}>
-          {text}
-        </Text>
-      )),
+      runs.map(({ text, color, bg, loose }) => {
+        const run = (
+          <Text color={color ?? C.label} backgroundColor={bg ?? undefined}>
+            {text}
+          </Text>
+        )
+        return loose ? <Box width={1}>{run}</Box> : run
+      }),
     )
   }
   const isClawdShown = options.clawd && bodyRows > 0 && spare >= CLAWD_ROWS
@@ -326,8 +332,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const dropped = bodyRows > 0 ? optional.slice(0, Math.max(0, total - bodyRows)) : []
   const keep = (row: (typeof optional)[number]) => !dropped.includes(row)
 
+  // `mono`: en el escritorio el panel usa la fuente monoespaciada, como en la terminal, para que el marco cuadre.
   return (
-    <Box flexDirection="column" width={W} flexShrink={0} flexGrow={0}>
+    <Box mono flexDirection="column" width={W} flexShrink={0} flexGrow={0}>
       {frame('╔', '╗')}
       {[headerLine, ...limitsSection].filter(keep)}
       {planLines}

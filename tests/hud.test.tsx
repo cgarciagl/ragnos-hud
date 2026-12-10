@@ -114,7 +114,10 @@ async function draw($: Engine, bodyRows = 40) {
     },
   })
   const boxes = await ui.findAll({ type: 'Box' })
-  const rows = boxes.filter(b => b.props.flexDirection !== 'column').map(b => b.text)
+  // Las filas miden el ancho del panel; los Box de una columna que llevan los bloques de Clawd van dentro de ellas.
+  const rows = boxes.filter(b => b.props.flexDirection !== 'column' && b.props.width === WIDTH).map(b => b.text)
+  // En el escritorio el panel solo cuadra con la fuente monoespaciada.
+  expect(boxes[0]?.props.mono).toBe(true)
   await ui.unmount()
   for (const row of rows) expect(widthOf(row), row).toBe(WIDTH)
   return rows
