@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.14.0] - 2026-12-11
+
+- Si Claude Code informa de otras ventanas de límite (semanal por modelo, gasto de una pasarela), el panel les da su propia barra.
+
 ## [0.13.6] - 2026-12-11
 
 - La CI prueba cada lunes el plugin con la última versión de Claude Code y abre un issue si algo deja de funcionar.

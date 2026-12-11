@@ -1,4 +1,5 @@
 import type { Limit, Sample } from '../types'
+import { D7, H5 } from './config'
 
 const RECENT_MS = 60 * 60_000
 // Con menos tiempo de datos, la proyección variaría demasiado.
@@ -68,4 +69,22 @@ export function exhaustedIn(
   if (!l || !(left > 0) || elapsed < minElapsedMs || l.percentUsed <= 0 || l.percentUsed >= 100) return null
   const ms = (100 - l.percentUsed) / (pace ?? l.percentUsed / elapsed)
   return ms < left ? ms : null
+}
+
+// Claude Code informa de `five_hour` y `seven_day`, y puede informar de otras ventanas: variantes de esas dos
+// (`seven_day_opus`) o el límite de gasto de una pasarela (`spend_limit`). Etiqueta de dos columnas, en ASCII.
+export function limitLabel(kind: string): string {
+  if (kind === 'five_hour') return '5h'
+  if (kind === 'seven_day') return '7d'
+  if (kind === 'spend_limit') return '$$'
+  const variant = /^(five_hour|seven_day)_([a-z0-9])/i.exec(kind)
+  if (variant) return (variant[1] === 'five_hour' ? '5' : '7') + variant[2]!.toLowerCase()
+  return (kind.replace(/[^a-z0-9]/gi, '').slice(0, 2).toLowerCase() || '??').padEnd(2)
+}
+
+// Duración de la ventana, para el marcador de ritmo; NaN si no se conoce.
+export function limitWindow(kind: string): number {
+  if (/^five_hour(_|$)/.test(kind)) return H5
+  if (/^seven_day(_|$)/.test(kind)) return D7
+  return NaN
 }

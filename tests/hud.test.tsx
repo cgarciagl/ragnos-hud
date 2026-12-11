@@ -914,6 +914,36 @@ test('un límite ya reiniciado no muestra el porcentaje anterior', async ($, on)
   expect(has(rows, ' 2%')).toBe(true)
 })
 
+test('otras ventanas de límite se muestran debajo de las de 5 h y 7 días', async ($, on) => {
+  await start($, on, {
+    limits: [
+      ...LIMITS,
+      { kind: 'seven_day_opus', percentUsed: 30, resetsAt: '2026-12-03T16:00:00Z' },
+      { kind: 'spend_limit', percentUsed: 120.5, resetsAt: '2026-12-01T00:00:00Z' },
+    ],
+  })
+  const rows = await draw($)
+  const at = (text: string) => rows.findIndex(r => r.includes(text))
+  // La variante semanal tiene marcador de ritmo; el gasto no, y puede pasar del 100 %.
+  expect(rows[at('7o ')]).toContain('30%▼')
+  // Además de los dos bordes, el marcador del tiempo transcurrido.
+  const marks = (row?: string) => [...(row ?? '')].filter(ch => ch === '┃').length
+  expect(marks(rows[at('7o ')])).toBe(3)
+  expect(rows[at('$$ ')]).toContain('121% ')
+  expect(marks(rows[at('$$ ')])).toBe(2)
+  expect(at('5h ')).toBeLessThan(at('7d '))
+  expect(at('7d ')).toBeLessThan(at('7o '))
+  expect(at('7o ')).toBeLessThan(at('$$ '))
+  expect(has(rows, '5h 2h10m · 7d 3d04h')).toBe(true)
+})
+
+test('si solo hay otras ventanas, el reinicio es el suyo', async ($, on) => {
+  await start($, on, { limits: [{ kind: 'spend_limit', percentUsed: 40, resetsAt: '2026-11-30T15:00:00Z' }] })
+  const rows = await draw($)
+  expect(has(rows, '↻ $$ 3h00m')).toBe(true)
+  expect(has(rows, 'sin datos')).toBe(false)
+})
+
 test('la caché avisa si la sesión usa otro modelo', async ($, on) => {
   on('turn.step', async function* (_, e) {
     const usage = { ...usageOf(50, 50), ephemeral_1h_input_tokens: 50 }

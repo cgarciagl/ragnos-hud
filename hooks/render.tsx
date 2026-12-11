@@ -7,7 +7,7 @@ import { hudOptions } from './options'
 import { isFinished, isMonoSafe, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
 import { noteClawd, readHud } from './state'
-import { exhaustedIn, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
+import { exhaustedIn, limitLabel, limitWindow, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
 
 // Duración corta: 3d04h, 2h05m o 7m.
 const dur = (ms: number) => {
@@ -125,11 +125,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     if (resets <= now) return hot([name, T('░'.repeat(len), C.faint), T('-- '.padStart(6), C.label)])
     const p = Math.min(100, l.percentUsed)
     const elapsed = Number.isFinite(resets) ? Math.max(0, Math.min(1, 1 - (resets - now) / windowMs)) : NaN
-    const pace = Number.isFinite(elapsed) ? (p / 100 > elapsed ? '▲' : p / 100 < elapsed ? '▼' : '=') : ' '
+    const hasPace = Number.isFinite(elapsed)
+    const pace = hasPace ? (p / 100 > elapsed ? '▲' : p / 100 < elapsed ? '▼' : '=') : ' '
     const fill = Math.round((p / 100) * len)
-    const mark = Number.isFinite(elapsed) ? Math.min(len - 1, Math.round(elapsed * len)) : -1
+    const mark = hasPace ? Math.min(len - 1, Math.round(elapsed * len)) : -1
     const ahead = mark >= 0 && p / 100 > elapsed
     const over = p >= 85 ? C.bad : C.warn
+    // Sin duración de ventana conocida no hay ritmo: el color sigue solo al porcentaje.
+    const base = hasPace || p < 70 ? C.ok : over
     // Las celdas seguidas con el mismo aspecto van en un solo Text.
     const runs: { cell: string; count: number; color: Color }[] = []
     const add = (cell: string, color: Color) => {
@@ -139,13 +142,14 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     }
     for (let i = 0; i < len; i++) {
       if (i === mark) add('┃', C.text)
-      else if (i < fill) add('█', ahead && i > mark ? over : C.ok)
+      else if (i < fill) add('█', ahead && i > mark ? over : base)
       else if (i < mark) add('▒', C.faint)
       else add('░', C.faint)
     }
     const cells = runs.map(({ cell, count, color }) => T(cell.repeat(count), color, { bold: cell === '┃' }))
-    const pct = `${Math.round(p)}%${pace}`.padStart(6)
-    return hot([name, ...cells, T(pct, ahead ? over : C.ok, { bold: true })])
+    // Un límite de gasto puede pasar del 100 %: la barra se llena y el número dice cuánto.
+    const pct = `${Math.round(Math.min(999, l.percentUsed))}%${pace}`.padStart(6)
+    return hot([name, ...cells, T(pct, ahead ? over : base, { bold: true })])
   }
 
   const resetIn = (l?: Limit) => {
@@ -155,6 +159,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
 
   const l5 = rateLimits.find(l => l.kind === 'five_hour')
   const l7 = rateLimits.find(l => l.kind === 'seven_day')
+  // Otras ventanas que informe Claude Code (por modelo, de gasto), debajo de las dos de siempre.
+  const otherLimits = rateLimits.filter(l => l.kind !== 'five_hour' && l.kind !== 'seven_day')
   // En 7 días se usa el ritmo medio: el de la última hora no cuenta las pausas ni las noches.
   const pace5 = recentPace(paceSamples, l5, now)
   const exhausted = [
@@ -165,17 +171,22 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const limitsHeadLine = (
     <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.hot, { bold: true })}</Box>
   )
-  const resetLine =
+  // Los reinicios de 5 h y 7 días o, si solo hay otras ventanas, los de las dos primeras.
+  const resets =
     l5 || l7
-      ? hot([
-          T('↻ ', C.accent, { bold: true }),
-          T(`5h ${resetIn(l5)} · 7d ${resetIn(l7)}`.padEnd(INNER - 2), C.label),
-        ])
-      : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint))
+      ? `5h ${resetIn(l5)} · 7d ${resetIn(l7)}`
+      : otherLimits
+          .slice(0, 2)
+          .map(l => `${limitLabel(l.kind)} ${resetIn(l)}`)
+          .join(' · ')
+  const resetLine = resets
+    ? hot([T('↻ ', C.accent, { bold: true }), T(resets.padEnd(INNER - 2), C.label)])
+    : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint))
   const limitsSection = [
     limitsHeadLine,
     ...(l5 ? [rateGauge('5h', l5, H5)] : []),
     ...(l7 ? [rateGauge('7d', l7, D7)] : []),
+    ...otherLimits.map(l => rateGauge(limitLabel(l.kind), l, limitWindow(l.kind))),
     resetLine,
     ...exhausted.flatMap(({ label, ms }) =>
       ms === null ? [] : [hot(T(`▲ ${label} al 100% en ~${dur(ms)}`.padEnd(INNER), C.warn, { bold: true }))],
@@ -315,7 +326,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // Camina sobre el separador del pie, o sobre el marco si no hay pie, para que la rama siga en el último renglón.
   const spare = room - planLines.length - footer.length
   // Reacciona al mayor uso de los límites vigentes: nervioso desde el 80 % y dormido al llegar al 100 %.
-  const usage = Math.max(-1, ...[l5, l7].flatMap(l => (l && !(resetOf(l) <= now) ? [l.percentUsed] : [])))
+  const usage = Math.max(-1, ...rateLimits.flatMap(l => (!(resetOf(l) <= now) ? [l.percentUsed] : [])))
   const clawdState = {
     isBusy,
     isPlanDone: !!currentPlan && isFinished(currentPlan),
