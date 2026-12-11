@@ -33,11 +33,11 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
   }
   expect((await colors($)).has('clawd_body')).toBe(true)
   // El Clawd grande de la terminal lleva el brillo de los ojos; el pequeño, con menos alto, no cabe con él.
-  expect((await colors($)).has('#ffffff')).toBe(true)
+  expect((await colors($)).has('#ffffff'), 'brillo').toBe(true)
   const sizes = new Set<number>()
   for (let height = 10; height <= 40; height++) sizes.add(sprite(await draw($, height)).split('\n').filter(Boolean).length)
-  expect([...sizes].some(n => n > 0 && n <= CLAWD_ROWS)).toBe(true)
-  expect([...sizes].some(n => n > CLAWD_ROWS)).toBe(true)
+  expect([...sizes].some(n => n > 0 && n <= CLAWD_ROWS), `pequeño ${[...sizes]}`).toBe(true)
+  expect([...sizes].some(n => n > CLAWD_ROWS), `grande ${[...sizes]}`).toBe(true)
 
   // Durante el turno camina: cambia de sitio con el tiempo.
   await startTurn($)
@@ -57,7 +57,7 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
     await clock.advance(125)
   }
   expect(seen.size).toBeGreaterThan(2)
-  expect(sparkles).toBe(true)
+  expect(sparkles, 'destellos').toBe(true)
   await clock.advance(PARTY_MS)
   const rows = await draw($)
   expect(sprite(rows)).not.toBe('')

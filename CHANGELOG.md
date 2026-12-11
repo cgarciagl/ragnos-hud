@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.18.2] - 2026-12-11
+
+- Mensajes más claros en las pruebas de Clawd.
+
 ## [0.18.1] - 2026-12-11
 
 - Los destellos y textos de Clawd también salen cuando se ve en grande en la terminal.
