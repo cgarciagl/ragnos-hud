@@ -38,6 +38,12 @@ export const agents = atom({ plugin: 'ragnos-hud', key: 'agents' } as const, 0)
 export const busy = atom({ plugin: 'ragnos-hud', key: 'busy' } as const, false)
 export const tick = atom({ plugin: 'ragnos-hud', key: 'tick' } as const, 0)
 
+// Para el trabajo que se lanza sin esperarlo: si falla (por ejemplo, porque el módulo ya se descargó al cerrar la
+// sesión o en una prueba), el panel conserva los datos anteriores y no queda una promesa rechazada sin atender.
+export function ignore() {
+  return undefined
+}
+
 // --- Temporizadores y consultas: estado propio del módulo, que se pierde al recargarlo. ---
 
 // Temporizador que puede cambiar de ritmo. Con `null` se detiene. Es un bucle de $.clock.sleep y no un
@@ -58,7 +64,7 @@ async function pulseLoop($: EngineInterface, pulse: Pulse, run: number) {
     await $.clock.sleep(pulse.ms)
     if (pulse.run !== run) return
     // Sin esperar al trabajo, para que el ritmo no se retrase si una consulta tarda.
-    void runPulse($, pulse.job)
+    void runPulse($, pulse.job).catch(ignore)
   }
 }
 
@@ -73,8 +79,8 @@ async function runPulse($: EngineInterface, job: PulseJob) {
   }
   // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
   refreshAll($)
-  void checkAlerts($)
-  void syncRedraw($)
+  void checkAlerts($).catch(ignore)
+  void syncRedraw($).catch(ignore)
   redraw($)
 }
 
@@ -109,7 +115,7 @@ function addTurnInput(turnId: string, input: { cached: number; sent: number }) {
 // Las funciones que reciben $ desde otro archivo deben ser declaraciones `function`: Claude Code no sigue
 // $ hacia funciones flecha importadas y rechaza el módulo.
 export function redraw($: EngineInterface) {
-  void update($, tick, n => (n + 1) % 1_000_000)
+  void update($, tick, n => (n + 1) % 1_000_000).catch(ignore)
 }
 
 async function setContext($: EngineInterface, { percent, tokens }: { percent?: number; tokens?: number }) {
@@ -135,7 +141,7 @@ async function refreshUsage($: EngineInterface): Promise<Limit[] | null> {
   if (!usage) return null
   await update($, limits, () => usage.rateLimits)
   await setContext($, usage.context)
-  void checkAlerts($)
+  void checkAlerts($).catch(ignore)
   return usage.rateLimits
 }
 
@@ -210,10 +216,10 @@ export function startRefresh($: EngineInterface) {
 }
 
 export function refreshAll($: EngineInterface) {
-  void refreshUsage($)
-  void refreshModel($)
-  void refreshBranch($)
-  void refreshAgents($)
+  void refreshUsage($).catch(ignore)
+  void refreshModel($).catch(ignore)
+  void refreshBranch($).catch(ignore)
+  void refreshAgents($).catch(ignore)
 }
 
 // Durante un turno, el panel se redibuja cada segundo por la duración, o más seguido si hay un paso
@@ -335,7 +341,7 @@ export async function recordResponse(
   await update($, model, () => sent.model)
   await renewCache($, usage, sent)
   await showCache($, addTurnInput(turnId, inputOf(usage)))
-  void sampleUsage($)
+  void sampleUsage($).catch(ignore)
 }
 
 export async function completeTurn($: EngineInterface, durationMs: number, usage: TurnUsage | undefined) {
@@ -344,7 +350,7 @@ export async function completeTurn($: EngineInterface, durationMs: number, usage
   await update($, busy, () => false)
   await syncRedraw($)
   // Si se interrumpe una herramienta, no hay otra respuesta que actualice la rama y los cambios.
-  void refreshBranch($, true)
+  void refreshBranch($, true).catch(ignore)
   if (usage) await showCache($, inputOf(usage))
 }
 

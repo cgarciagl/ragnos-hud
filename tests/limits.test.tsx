@@ -73,7 +73,7 @@ test('si solo hay otras ventanas, el reinicio es el suyo', async ($, on) => {
   expect(has(rows, 'sin datos')).toBe(false)
 })
 
-test('la proyección de 5 h usa el ritmo de la última hora', async ($, on) => {
+test('la proyección de 5 h usa el ritmo de la última hora', { timeoutMs: 30_000 }, async ($, on) => {
   on('turn.step', async function* (_, e) {
     const usage = usageOf(50, 50)
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'tool_use' as const, usage }

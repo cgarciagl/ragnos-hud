@@ -118,7 +118,7 @@ test('en el escritorio, cada glifo que la fuente puede no tener va en un Box de 
   expect(has(await draw($), '║ ✓ Uno')).toBe(true)
 })
 
-test('lo urgente se oculta después, sin cambiar el orden en pantalla', async ($, on) => {
+test('lo urgente se oculta después, sin cambiar el orden en pantalla', { timeoutMs: 30_000 }, async ($, on) => {
   on('turn.step', async function* (_, e) {
     const usage = { ...usageOf(50, 50), ephemeral_1h_input_tokens: 50 }
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage }

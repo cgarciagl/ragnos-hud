@@ -10,6 +10,7 @@ import {
   completeTurn,
   currentModel,
   forgetCache,
+  ignore,
   loadSamples,
   measure,
   recordResponse,
@@ -73,7 +74,7 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId !== undefined) {
-      void refreshAgents($)
+      void refreshAgents($).catch(ignore)
       return next(e)
     }
     await startTurn($, !!e.text)
@@ -83,7 +84,7 @@ export const register: Register = (on, options) => {
   // La caché y el contexto cambian con cada respuesta: así también se ven en un turno largo o interrumpido.
   on('turn.step', async function* ($, e, next) {
     // Las herramientas de la respuesta anterior pueden haber cambiado la rama o los archivos.
-    if (e.agentId === undefined) void refreshBranch($, true)
+    if (e.agentId === undefined) void refreshBranch($, true).catch(ignore)
     // El modelo se consulta en paralelo para no retrasar la petición.
     const at = await $.clock.now()
     const model = e.agentId === undefined ? currentModel($) : null
@@ -97,7 +98,7 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId !== undefined) {
       const ended = await next(e)
-      void refreshAgents($)
+      void refreshAgents($).catch(ignore)
       return ended
     }
     await completeTurn($, e.durationMs, e.usage)
