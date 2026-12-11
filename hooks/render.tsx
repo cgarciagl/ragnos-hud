@@ -85,18 +85,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       {plain(' ', C.frame, {})}
     </Box>
   )
-  const stroke = (color: Color) => (
-    <Box flexGrow={1} height={1}>
-      <Box position="absolute" top={0.45} left={0.25} right={0.25} height={0.1} backgroundColor={color} />
+  // Una raya fina a media altura, de `width` columnas: medidas fijas, para que no se salga del marco.
+  const stroke = (width: number, color: Color) => (
+    <Box width={width} height={1}>
+      <Box position="absolute" top={0.45} left={0} width={width} height={0.1} backgroundColor={color} />
     </Box>
   )
-  const paintedRule = (title: string, titleColor: Color, lineColor: Color, time: string) => (
-    <Box width={RW}>
-      {title ? plain(` ${title} `, titleColor, { bold: true }) : null}
-      {stroke(lineColor)}
-      {time ? plain(time, isBusy ? C.accent : C.label, {}) : null}
-    </Box>
-  )
+  // Alineado con el texto de las demás filas: un espacio a cada lado.
+  const paintedRule = (title: string, titleColor: Color, lineColor: Color, time: string) => {
+    const head = title ? `${title} ` : ''
+    return padded([
+      head ? plain(head, titleColor, { bold: true }) : null,
+      stroke(INNER - widthOf(head) - widthOf(time), lineColor),
+      time ? plain(time, isBusy ? C.accent : C.label, {}) : null,
+    ])
+  }
   const edge = (children: any) =>
     isPainted ? (
       padded(children)
@@ -172,7 +175,17 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       else if (i < mark) add('▒', isPainted ? C.label : C.faint)
       else add('░', C.faint)
     }
-    const cells = runs.map(({ cell, count, color }) => T(cell.repeat(count), color, { bold: cell === '┃' }))
+    // Fuera de la terminal, el marcador es una raya fina sobre el color de su celda, sin hueco alrededor.
+    const markOver = mark < fill ? base : C.faint
+    const cells = runs.map(({ cell, count, color }) =>
+      isPainted && cell === '┃' ? (
+        <Box width={1} height={1} backgroundColor={markOver}>
+          <Box position="absolute" top={0} left={0.4} width={0.2} height={1} backgroundColor={color} />
+        </Box>
+      ) : (
+        T(cell.repeat(count), color, { bold: cell === '┃' })
+      ),
+    )
     // Un límite de gasto puede pasar del 100 %: la barra se llena y el número dice cuánto.
     const pct = `${Math.round(Math.min(999, l.percentUsed))}%${pace}`.padStart(6)
     return hot([name, ...cells, T(pct, ahead ? over : base, { bold: true })])

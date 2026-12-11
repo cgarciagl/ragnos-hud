@@ -114,6 +114,14 @@ test('en el escritorio, cada glifo que la fuente puede no tener va en un Box de 
   expect(narrow.length).toBe(dubious.length)
   expect(texts.some(t => t.text.includes('█'))).toBe(false)
   expect(boxes.some(b => b.props.backgroundColor && /^ +$/.test(b.text))).toBe(true)
+  // Las rayas de los separadores tienen medida fija y caben en la fila con su título y su tiempo.
+  const strokes = boxes.filter(b => b.props.height === 0.1)
+  expect(strokes.length).toBeGreaterThan(1)
+  for (const s of strokes) expect((s.props.width as number) <= WIDTH - 4).toBe(true)
+  expect(rows.some(r => r.startsWith(' LÍMITES '))).toBe(true)
+  // El marcador de ritmo es una raya fina sobre el color de su celda, no un glifo.
+  expect(texts.some(t => t.text.includes('┃'))).toBe(false)
+  expect(boxes.some(b => b.props.width === 0.2 && b.props.height === 1)).toBe(true)
   // En la terminal todo sigue igual: los glifos van con su texto.
   expect(has(await draw($), '║ ✓ Uno')).toBe(true)
 })
