@@ -3,7 +3,7 @@ import type { AgentInfo, AgentStatus, On, TurnUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { CLAWD_ROWS, clawdCells, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
 import type { ClawdMood } from '../hooks/clawd'
-import { clean, planRows, widthOf, wrap } from '../hooks/plan'
+import { clean, isMonoSafe, planRows, widthOf, wrap } from '../hooks/plan'
 import { addSample, recentPace, toSamples } from '../hooks/usage'
 import type { Sample, Step, StepStatus } from '../types'
 
@@ -617,6 +617,40 @@ test('emojis, saltos de línea, acentos y caracteres anchos no descuadran el mar
   const rows = await draw($)
   expect(has(rows, '✓ Añadir café')).toBe(true)
   expect(has(rows, ' 1/3')).toBe(true)
+})
+
+test('en el escritorio, cada glifo que la fuente puede no tener va en un Box de su ancho', { options: { clawd: false } }, async ($, on) => {
+  await start($, on, { percent: 40, hasRepo: true, branch: 'main', changed: 2 })
+  await startTurn($)
+  await publish($, 'Meta', [
+    ['Uno', 'done'],
+    ['Dos', 'in_progress'],
+    ['Tres', 'pending'],
+  ])
+  const rows = await draw($, 40, 'desktop')
+  expect(has(rows, '✓ Uno')).toBe(true)
+  expect(has(rows, '○ Tres')).toBe(true)
+  const ui = await $.ui.mount({
+    plugin: 'ragnos-hud',
+    component: 'Pane',
+    requestId: 'ragnos-hud',
+    surface: 'desktop',
+    props: { title: 'RAGNOS', isFocused: false, bodyColumns: WIDTH, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  })
+  const texts = await ui.findAll({ type: 'Text' })
+  const boxes = await ui.findAll({ type: 'Box' })
+  await ui.unmount()
+  const isDubious = (text: string) => [...text].some(ch => !isMonoSafe(ch))
+  // Un glifo dudoso va solo en su Text, dentro de un Box de su ancho; los bloques llenos se pintan como fondo.
+  const dubious = texts.filter(t => isDubious(t.text))
+  expect(dubious.length).toBeGreaterThan(0)
+  for (const t of dubious) expect([...t.text].length, t.text).toBe(1)
+  const narrow = boxes.filter(b => b.props.width === widthOf(b.text) && isDubious(b.text) && [...b.text].length === 1)
+  expect(narrow.length).toBe(dubious.length)
+  expect(texts.some(t => t.text.includes('█'))).toBe(false)
+  expect(boxes.some(b => b.props.backgroundColor && /^ +$/.test(b.text))).toBe(true)
+  // En la terminal todo sigue igual: los glifos van con su texto.
+  expect(has(await draw($), '║ ✓ Uno')).toBe(true)
 })
 
 // Filas del panel que son de Clawd: llevan bloques pero no son barras ni marcos.

@@ -4,7 +4,7 @@ import { ACTIVE, BLINK_MS, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAU
 import { CLAWD_ROWS, clawdCells, clawdMood, frameMs } from './clawd'
 import type { Cell } from './clawd'
 import { hudOptions } from './options'
-import { isFinished, padTo, planRows, widthOf, wrap } from './plan'
+import { isFinished, isMonoSafe, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
 import { noteClawd, readHud } from './state'
 import { exhaustedIn, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
@@ -47,11 +47,38 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const options = hudOptions()
   const { colors: C, header: HEADER, ink: INK } = PALETTES[options.palette]
 
-  const T = (txt: string, color: Color, o: { bold?: boolean } = {}) => (
+  // Fuera de la terminal (app de escritorio, VS Code, móvil) el panel usa la fuente monoespaciada del cliente.
+  const isPainted = e.surface !== 'terminal'
+  const plain = (txt: string, color: Color, o: { bold?: boolean }) => (
     <Text color={color} bold={o.bold}>
       {txt}
     </Text>
   )
+  // Fuera de la terminal, cada glifo que la fuente puede no tener va en un Box de su ancho, para que no desplace
+  // la fila; los bloques llenos (█) se pintan como fondo, que ocupa el alto entero de la fila.
+  const T = (txt: string, color: Color, o: { bold?: boolean } = {}) => {
+    if (!isPainted || [...txt].every(isMonoSafe)) return plain(txt, color, o)
+    // Tramos de glifos seguros, de bloques llenos y de un solo glifo dudoso.
+    const first = (s: string) => [...s][0] ?? ''
+    const pieces = [...txt].reduce<string[]>((list, ch) => {
+      const last = list.at(-1)
+      const isSame = last !== undefined && (isMonoSafe(ch) ? isMonoSafe(first(last)) : ch === '█' && first(last) === '█')
+      if (isSame) list[list.length - 1] += ch
+      else list.push(ch)
+      return list
+    }, [])
+    return pieces.map(piece => {
+      if (isMonoSafe(first(piece))) return plain(piece, color, o)
+      const width = widthOf(piece)
+      return first(piece) === '█' ? (
+        <Box width={width} backgroundColor={color}>
+          <Text>{' '.repeat(width)}</Text>
+        </Box>
+      ) : (
+        <Box width={width}>{plain(piece, color, o)}</Box>
+      )
+    })
+  }
   const edge = (children: any) => (
     <Box width={W}>
       {T('║ ', C.frame)}
@@ -303,7 +330,6 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // Las celdas seguidas con los mismos colores van en un solo Text. Los bloques de cuadrante van cada uno en
   // un Box de una columna: la fuente monoespaciada del escritorio puede no tenerlos y, sin él, desplazan la fila.
   const isLoose = (ch: string) => ch !== ' ' && ch !== '█'
-  const isPainted = e.surface !== 'terminal'
   const clawdLine = (row: Cell[]) => {
     const runs: { text: string; color: Color | null; bg: Color | null; loose: boolean }[] = []
     for (const cell of row) {

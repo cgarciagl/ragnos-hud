@@ -22,6 +22,13 @@ const isWide = (ch: string) => {
 
 export const widthOf = (s: string) => [...s].reduce((n, ch) => n + (isWide(ch) ? 2 : 1), 0)
 
+// Glifos que toda fuente monoespaciada tiene: los de una columna hasta U+1FFF (ASCII, acentos, ± ·) y los de
+// dibujo de cajas (║ ═ ┃). Los demás (✓ ► ▲ █ ↻…) pueden faltar en la del escritorio y descuadrar la fila.
+export const isMonoSafe = (ch: string) => {
+  const c = ch.codePointAt(0) ?? 0
+  return !isWide(ch) && (c < 0x2000 || (c >= 0x2500 && c <= 0x257f))
+}
+
 export const padTo = (s: string, width: number) => s + ' '.repeat(Math.max(0, width - widthOf(s)))
 
 // Una sola línea, sin caracteres de control, emojis ni marcas combinables: su ancho varía
