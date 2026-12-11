@@ -53,6 +53,7 @@ Cómo trata cada evento:
 - **`tool.call` de `plan`:** responde él mismo a la herramienta `plan`, que es del propio plugin y solo cambia lo que muestra el panel. No sustituye a ninguna otra herramienta.
 - **`tool.call` de `TodoWrite`, `TaskCreate` y `TaskUpdate`:** dejan que la herramienta se ejecute y devuelven su resultado sin cambios; solo leen las tareas para mostrarlas en el plan.
 - **`turn.start`, `turn.complete`, `session.*` y `command.run` de `/ragnos`:** solo actualizan o abren el panel.
+- **Avisos (`alerts`):** si activas la opción, muestra avisos breves en la interfaz de Claude Code (`$.ui.toast`). No llegan al modelo ni a la conversación.
 
 ## El plan
 
@@ -112,8 +113,9 @@ La nueva versión se carga en la siguiente sesión, o al instante con `/reload-p
 | `clawd` | activada | Muestra a Clawd cuando sobra alto. Desactívala si prefieres el panel sin mascota. |
 | `palette` | `neon` | `neon` pinta el marco y los títulos con el color de acento del tema. `sobria` deja el marco en gris, los títulos en el color del texto y las barras en gris, y solo colorea los avisos (ámbar y rojo) y los cambios sin commit. |
 | `autoOpen` | activada | Abre el panel al empezar cada sesión. Si la desactivas, ábrelo con `/ragnos`. |
+| `alerts` | desactivada | Muestra un aviso breve cuando un límite pasa del 90 % (uno por ventana) y cuando a la caché le queda un minuto o menos mientras no escribes (uno por cada vez que se renueva). Así te enteras aunque no mires el panel. |
 
-Cámbialas en `/config`, en las filas de Ragnos HUD (`ragnos-hud.clawd`, `ragnos-hud.palette` y `ragnos-hud.autoOpen`). El cambio se aplica sin reiniciar la sesión.
+Cámbialas en `/config`, en las filas de Ragnos HUD (`ragnos-hud.clawd`, `ragnos-hud.palette`, `ragnos-hud.autoOpen` y `ragnos-hud.alerts`). El cambio se aplica sin reiniciar la sesión.
 
 <p align="center"><img src="assets/paletas.png" alt="Paleta neon a la izquierda y paleta sobria a la derecha" width="528"></p>
 

@@ -4,6 +4,8 @@ import type { CacheLife, ContextUse, Limit, Plan, Sample, Turn } from '../types'
 import {
   ACTIVE_AGENT,
   AGENTS_MS,
+  ALERT_CACHE_MS,
+  ALERT_LIMIT_AT,
   BLINK_MS,
   CACHE_1H,
   CACHE_5M,
@@ -14,7 +16,7 @@ import {
 } from './config'
 import { hudOptions } from './options'
 import { clean, isFinished } from './plan'
-import { addSample, resetOf, toSamples } from './usage'
+import { addSample, dur, limitLabel, resetOf, toSamples } from './usage'
 
 // --- Valores que lee el panel. Cada escritura lo redibuja. ---
 // Claude Code solo acepta read y update en el archivo que define el atom: todo acceso pasa por aquí.
@@ -71,6 +73,7 @@ async function runPulse($: EngineInterface, job: PulseJob) {
   }
   // Mantiene al día los datos, la cuenta atrás y el marcador de ritmo de los límites.
   refreshAll($)
+  void checkAlerts($)
   void syncRedraw($)
   redraw($)
 }
@@ -132,6 +135,7 @@ async function refreshUsage($: EngineInterface): Promise<Limit[] | null> {
   if (!usage) return null
   await update($, limits, () => usage.rateLimits)
   await setContext($, usage.context)
+  void checkAlerts($)
   return usage.rateLimits
 }
 
@@ -273,6 +277,39 @@ export async function clearConversation($: EngineInterface) {
 export async function measure($: EngineInterface, rateLimits: Limit[], context: { percent?: number; tokens?: number }) {
   await update($, limits, () => rateLimits)
   await setContext($, context)
+  await checkAlerts($)
+}
+
+// Avisos ya mostrados: uno por ventana de límite y uno por escritura de la caché. Tras recargar el módulo
+// puede repetirse alguno.
+const alerted = new Set<string>()
+
+function alertOnce($: EngineInterface, key: string, text: string) {
+  if (alerted.has(key)) return
+  alerted.add(key)
+  $.ui.toast(text, { timeoutMs: 8000 })
+}
+
+// Con la opción `alerts`: un aviso cuando un límite pasa del 90 % y otro cuando la caché está a punto de
+// caducar mientras no hay turno. Durante un turno no hace falta: cada respuesta la renueva.
+export async function checkAlerts($: EngineInterface) {
+  if (!hudOptions().alerts) return
+  const now = await $.clock.now()
+  for (const l of await read($, limits)) {
+    const resetsAt = resetOf(l)
+    if (!(resetsAt > now) || l.percentUsed < ALERT_LIMIT_AT) continue
+    const name = limitLabel(l.kind).trim()
+    const text = `Límite ${name} al ${Math.round(l.percentUsed)} %: se reinicia en ${dur(resetsAt - now)}.`
+    alertOnce($, `limit:${l.kind}:${resetsAt}`, text)
+  }
+  const life = await read($, cacheLife)
+  if (!life || (await read($, busy))) return
+  const current = await read($, model)
+  if (life.model && current && life.model !== current) return
+  const left = life.at + life.ttlMs - now
+  if (left > 0 && left <= ALERT_CACHE_MS) {
+    alertOnce($, `cache:${life.at}`, 'La caché caduca en menos de 1 min: si escribes ya, el siguiente mensaje la aprovecha.')
+  }
 }
 
 export async function forgetCache($: EngineInterface) {

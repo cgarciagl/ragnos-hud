@@ -17,6 +17,10 @@ export const AGENTS_MS = 2000
 export const WAITING_AGENTS_MS = 10_000
 export const CACHE_5M = 5 * 60_000
 export const CACHE_1H = 3600_000
+// Avisos (opción `alerts`): un límite desde este %, y la caché cuando le queda esto o menos. El margen de la caché
+// es el doble del ritmo de REFRESH_MS, para que siempre haya una comprobación dentro.
+export const ALERT_LIMIT_AT = 90
+export const ALERT_CACHE_MS = 60_000
 // Filas que se reservan para el plan antes de mostrar las del pie.
 export const MIN_PLAN_ROWS = 6
 

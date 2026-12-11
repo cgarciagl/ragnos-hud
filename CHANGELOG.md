@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.15.0] - 2026-12-11
+
+- Nueva opción `alerts` (desactivada por defecto): avisa cuando un límite pasa del 90 % y cuando la caché está a punto de caducar mientras no escribes.
+
 ## [0.14.0] - 2026-12-11
 
 - Si Claude Code informa de otras ventanas de límite (semanal por modelo, gasto de una pasarela), el panel les da su propia barra.

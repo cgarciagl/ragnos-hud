@@ -7,15 +7,8 @@ import { hudOptions } from './options'
 import { isFinished, isMonoSafe, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
 import { noteClawd, readHud } from './state'
-import { exhaustedIn, limitLabel, limitWindow, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
+import { dur, exhaustedIn, limitLabel, limitWindow, MIN_PROJECTION_MS, recentPace, resetOf } from './usage'
 
-// Duración corta: 3d04h, 2h05m o 7m.
-const dur = (ms: number) => {
-  const m = Math.max(0, Math.floor(ms / 60_000))
-  const d = Math.floor(m / 1440)
-  const hh = Math.floor((m % 1440) / 60)
-  return d ? `${d}d${String(hh).padStart(2, '0')}h` : hh ? `${hh}h${String(m % 60).padStart(2, '0')}m` : `${m}m`
-}
 // La del turno también cuenta los segundos mientras dura menos de una hora.
 const turnTime = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000))

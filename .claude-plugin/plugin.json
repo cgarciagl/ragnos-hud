@@ -1,7 +1,7 @@
 {
   "name": "ragnos-hud",
   "displayName": "Ragnos HUD",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Ragnos HUD: panel lateral con los límites de uso, el plan en curso y el estado de la sesión",
   "icon": "./assets/icon.png",
   "homepage": "https://github.com/cgarciagl/ragnos-hud",
@@ -44,6 +44,12 @@
       "title": "Abrir el panel al empezar",
       "description": "Abre el panel al empezar cada sesión. Si lo desactivas, ábrelo con /ragnos.",
       "default": true
+    },
+    "alerts": {
+      "type": "boolean",
+      "title": "Avisos",
+      "description": "Muestra un aviso cuando un límite pasa del 90 % y cuando la caché está a punto de caducar sin que escribas.",
+      "default": false
     }
   }
 }

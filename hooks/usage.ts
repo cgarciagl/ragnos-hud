@@ -11,6 +11,14 @@ const SAME_WINDOW_MS = 5 * 60_000
 const DROP_TOLERANCE = 1
 const MAX_SAMPLES = 120
 
+// Duración corta: 3d04h, 2h05m o 7m.
+export const dur = (ms: number) => {
+  const m = Math.max(0, Math.floor(ms / 60_000))
+  const d = Math.floor(m / 1440)
+  const hh = Math.floor((m % 1440) / 60)
+  return d ? `${d}d${String(hh).padStart(2, '0')}h` : hh ? `${hh}h${String(m % 60).padStart(2, '0')}m` : `${m}m`
+}
+
 export const resetOf = (l?: Limit) => (l?.resetsAt ? Date.parse(l.resetsAt) : NaN)
 
 const isSameWindow = (a: number, b: number) => Math.abs(a - b) < SAME_WINDOW_MS

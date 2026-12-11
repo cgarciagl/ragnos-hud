@@ -472,6 +472,51 @@ test('la caché muestra cuánto falta para que caduque', async ($, on) => {
   expect(await cacheLine()).toContain('% ║')
 })
 
+test('con alerts, avisa una vez del límite alto y de la caché a punto de caducar', { options: { alerts: true } }, async ($, on) => {
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('turn.step', async function* (_, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: usageOf(50, 50) }
+  })
+  const { clock, world } = await start($, on, {
+    limits: [{ kind: 'five_hour', percentUsed: 92, resetsAt: '2026-11-30T13:20:00Z' }, LIMITS[1]!],
+  })
+  expect(toasts).toEqual(['Límite 5h al 92 %: se reinicia en 1h20m.'])
+  await clock.advance(60_000)
+  expect(toasts.length).toBe(1)
+
+  // La caché: nada mientras hay turno ni con tiempo de sobra; un aviso cuando le queda un minuto o menos.
+  await startTurn($)
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 }));
+  await endTurn($)
+  await clock.settle()
+  await clock.advance(3 * 60_000)
+  expect(toasts.length).toBe(1)
+  await clock.advance(60_000 + 30_000)
+  expect(toasts.at(-1)).toContain('caché caduca')
+  await clock.advance(30_000)
+  expect(toasts.length).toBe(2)
+
+  // Otra ventana del límite vuelve a avisar.
+  world.limits = [{ kind: 'five_hour', percentUsed: 95, resetsAt: '2026-11-30T18:00:00Z' }]
+  await clock.advance(30_000)
+  expect(toasts.at(-1)).toContain('5h al 95 %')
+})
+
+test('sin alerts no hay avisos', async ($, on) => {
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  const { clock } = await start($, on, { limits: [{ kind: 'five_hour', percentUsed: 99, resetsAt: '2026-11-30T13:20:00Z' }] })
+  await clock.advance(60_000)
+  expect(toasts).toEqual([])
+})
+
 test('la proyección solo sale si el límite de 5 h se agota antes del reinicio', async ($, on) => {
   const { clock, world } = await start($, on)
   const drawWith = async (percentUsed: number, resetsAt: string) => {
