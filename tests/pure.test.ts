@@ -1,8 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 import { CLAWD_ROWS, clawdCells, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
 import type { ClawdMood } from '../hooks/clawd'
-import { clean, planRows, widthOf, wrap } from '../hooks/plan'
-import { addSample, recentPace, toSamples } from '../hooks/usage'
+import { clean, isMonoSafe, planRows, widthOf, wrap } from '../hooks/plan'
+import { WORDS } from '../hooks/text'
+import { addSample, dur, exhaustedIn, limitLabel, limitWindow, recentPace, toSamples } from '../hooks/usage'
 import type { Sample, Step, StepStatus } from '../types'
 
 const NOW = Date.parse('2026-11-30T12:00:00Z')
@@ -109,4 +110,54 @@ test('las lecturas del límite se acotan, se interpolan y empiezan de cero en ot
   expect(toSamples([{ at: 1, percent: 2, resetsAt: 3 }])).toEqual([{ at: 1, percent: 2, resetsAt: 3 }])
   expect(toSamples([{ at: 1, percent: '2', resetsAt: 3 }])).toBe(null)
   expect(toSamples('x')).toBe(null)
+})
+
+test('las ventanas de límite tienen etiqueta de dos columnas y, si se conoce, su duración', () => {
+  const cases: [string, string, number][] = [
+    ['five_hour', '5h', 5 * 3600_000],
+    ['seven_day', '7d', 7 * 24 * 3600_000],
+    ['seven_day_opus', '7o', 7 * 24 * 3600_000],
+    ['five_hour_sonnet', '5s', 5 * 3600_000],
+    ['spend_limit', '$$', NaN],
+    ['monthly', 'mo', NaN],
+    ['x', 'x ', NaN],
+    ['ñ', '??', NaN],
+  ]
+  for (const [kind, label, windowMs] of cases) {
+    expect(limitLabel(kind), kind).toBe(label)
+    expect(limitWindow(kind), kind).toBe(windowMs)
+  }
+})
+
+test('dur y exhaustedIn', () => {
+  expect(dur(7 * 60_000)).toBe('7m')
+  expect(dur(125 * 60_000)).toBe('2h05m')
+  expect(dur((3 * 24 * 60 + 4 * 60) * 60_000)).toBe('3d04h')
+  const H5 = 5 * 3600_000
+  const l = { kind: 'five_hour', percentUsed: 50, resetsAt: new Date(NOW + 2 * 3600_000).toISOString() }
+  // 3 h para el 50 %: al mismo ritmo, el resto llega en 3 h, después del reinicio.
+  expect(exhaustedIn(l, NOW, { windowMs: H5, minElapsedMs: 0, pace: null })).toBe(null)
+  // Al doble de ritmo, se agota en 1 h 30 min, antes del reinicio.
+  const pace = 50 / (3 * 3600_000)
+  expect(exhaustedIn(l, NOW, { windowMs: H5, minElapsedMs: 0, pace: pace * 2 })).toBe(1.5 * 3600_000)
+})
+
+test('isMonoSafe deja sueltos los glifos que la fuente del escritorio puede no tener', () => {
+  for (const ch of ['a', 'Ñ', 'á', '±', '·', '║', '═', '┃', '━', '╠']) expect(isMonoSafe(ch), ch).toBe(true)
+  for (const ch of ['✓', '►', '▻', '‖', '○', '…', '↻', '▲', '▼', '█', '░', '▒', '▓', '日']) expect(isMonoSafe(ch), ch).toBe(false)
+})
+
+test('los textos en inglés miden lo mismo que en español donde el panel lo necesita', () => {
+  const { es, en } = WORDS
+  for (const key of ['ctx', 'cache', 'branch'] as const) expect(widthOf(en[key]), key).toBe(widthOf(es[key]))
+  const steps: Step[] = Array.from({ length: 20 }, (_, i) => ({ id: `${i}`, text: `p${i}`, status: i < 8 ? 'done' : i === 8 ? 'in_progress' : 'pending' }))
+  const rows = planRows(steps, 24, 6, en)
+  const texts = rows.flatMap(r => (r.kind === 'summary' ? [r.text] : []))
+  expect(texts.some(t => t.endsWith(' done'))).toBe(true)
+  expect(texts.some(t => t.endsWith(' more'))).toBe(true)
+  for (const lang of [es, en]) {
+    for (const t of [lang.noLimits, lang.exhausts('7d', '3d04h'), lang.agents(12), lang.done(30), lang.earlier(30), lang.later(30)]) {
+      expect(widthOf(t) <= 24, t).toBe(true)
+    }
+  }
 })

@@ -110,6 +110,8 @@ claude plugin validate .
 claude plugin test .
 ```
 
+The pure-function tests also run with Node, without Claude Code: `.github/scripts/pure-tests.sh`.
+
 Every commit must bump `version` in `.claude-plugin/plugin.json`, because `claude plugin update` only compares that number. GitHub CI repeats these checks on every push to `main` and every PR, publishes a release per version with its [CHANGELOG.md](CHANGELOG.md) section, and every Monday tests the plugin against the latest Claude Code.
 
 ## Limitations

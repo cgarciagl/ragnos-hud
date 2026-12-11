@@ -49,6 +49,9 @@ jobs:
       - name: claude plugin test
         run: claude plugin test .
 
+      - name: Pruebas de funciones puras con Node
+        run: .github/scripts/pure-tests.sh
+
       - name: Compilar hooks/register.tsx y lo que importa
         run: npx --yes esbuild hooks/register.tsx --bundle --external:claude-code --loader:.tsx=tsx --jsx=preserve --format=esm > /dev/null
 

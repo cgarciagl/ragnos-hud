@@ -137,6 +137,8 @@ claude plugin validate .
 claude plugin test .
 ```
 
+Las pruebas de funciones puras también corren con Node, sin Claude Code: `.github/scripts/pure-tests.sh`.
+
 Cada commit debe subir `version` en `.claude-plugin/plugin.json`, porque `claude plugin update` solo compara ese número. La CI de GitHub repite estas comprobaciones en cada push a `main` y en cada PR, y publica una release por versión con su sección de [CHANGELOG.md](CHANGELOG.md). Cada lunes prueba además el plugin con la última versión de Claude Code y abre un issue si algo deja de funcionar.
 
 Cómo enviarlo al directorio de plugins de Claude: [docs/PUBLICAR.md](docs/PUBLICAR.md).
