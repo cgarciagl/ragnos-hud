@@ -189,7 +189,9 @@ test('el Clawd grande de la terminal mide el doble de alto, cabe en el ancho y l
   expect(idle.some(c => c.fg === 'eye' && c.bg === 'glint')).toBe(true)
   expect(idle.some(c => c.fg === 'mouth' || c.bg === 'mouth')).toBe(true)
   expect(idle.some(c => c.fg === 'shine' || c.bg === 'shine')).toBe(true)
-  // Los destellos de la fiesta también salen en grande.
+  // El saludo y los destellos de la fiesta también salen en grande.
+  const greet = [1000, 3000, 4000].flatMap(now => clawdText(clawdBigCells('greet', { ...state, sinceStartMs: now }, now, 26)))
+  expect(greet.some(row => row.includes('hola!'))).toBe(true)
   const party = [0, 250, 500, 750].flatMap(now => clawdText(clawdBigCells('party', { ...state, sinceTurnMs: now }, now, 26)))
   expect(party.some(row => row.includes('✦'))).toBe(true)
 })

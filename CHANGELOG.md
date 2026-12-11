@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.18.4] - 2026-12-11
+
+- El Clawd grande de la terminal también muestra el saludo `hola!` al empezar la sesión.
+
 ## [0.18.3] - 2026-12-11
 
 - Corrige la prueba que distingue el Clawd grande del pequeño.

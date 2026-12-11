@@ -378,9 +378,9 @@ export const BIG_ROWS = CLAWD_ROWS * 2
 export function clawdBigCells(mood: ClawdMood, s: ClawdState, now: number, cols: number): Cell[][] {
   const canvas = clawdCanvas(mood, s, now, Math.floor(cols / 2))
   const fine = clawdFine(canvas).map(row => [...row, ...Array<FineInk | null>(Math.max(0, 2 * cols - row.length)).fill(null)])
-  // Los textos (saludo, zetas, destellos) van en la celda de arriba a la izquierda de las cuatro que ocupan ahora;
-  // toCells quita los que no caben o tapan un píxel.
-  const text = canvas.text.map(t => ({ ...t, row: 2 * t.row, col: 2 * t.col }))
+  // Los textos (saludo, zetas, destellos) van en la celda de arriba a la izquierda de las cuatro que ocupan ahora,
+  // sin salirse por la derecha (el saludo, junto a la mano, quedaría fuera); toCells quita los que tapan un píxel.
+  const text = canvas.text.map(t => ({ ...t, row: 2 * t.row, col: Math.max(0, Math.min(2 * t.col, cols - [...t.text].length)) }))
   return toCells({ px: fine, text }, cols)
 }
 
