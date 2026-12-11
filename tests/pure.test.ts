@@ -1,0 +1,112 @@
+import { expect, test } from 'claude-code/testing'
+import { CLAWD_ROWS, clawdCells, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
+import type { ClawdMood } from '../hooks/clawd'
+import { clean, planRows, widthOf, wrap } from '../hooks/plan'
+import { addSample, recentPace, toSamples } from '../hooks/usage'
+import type { Sample, Step, StepStatus } from '../types'
+
+const NOW = Date.parse('2026-11-30T12:00:00Z')
+
+test('cada fotograma de Clawd mide justo el ancho pedido', () => {
+  const moods: ClawdMood[] = ['greet', 'work', 'party', 'cheer', 'nervous', 'sleep', 'play', 'idle']
+  const state = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: 1000, sinceStartMs: 0, agents: 3 }
+  for (const cols of [9, 10, 12, 26])
+    for (const mood of moods)
+      for (let now = 0; now < 21_000; now += 125) {
+        const rows = clawdText(clawdCells(mood, { ...state, sinceTurnMs: now % PARTY_MS, sinceStartMs: now }, now, cols))
+        expect(rows.length).toBe(CLAWD_ROWS)
+        for (const row of rows) expect(widthOf(row), `${mood} ${cols} ${now}`).toBe(cols)
+      }
+})
+
+test('Clawd va y viene, se para a teclear y lo siguen los subagentes', () => {
+  const state = { isBusy: true, isPlanDone: false, usage: 40, sinceTurnMs: null, sinceStartMs: 600_000 }
+  const at = (now: number, agents = 0) => clawdText(clawdCells('work', { ...state, agents }, now, 26)).join('\n')
+  // Recorre 34 píxeles de ida y otros tantos de vuelta, a 125 ms por píxel; después teclea.
+  const left = (text: string) => Math.min(...text.split('\n').map(r => r.search(/\S/)).filter(i => i >= 0))
+  expect(left(at(0))).toBe(0)
+  expect(left(at(4250))).toBe(17)
+  expect(at(9000)).toContain('(.')
+  // Los mini-Clawds van detrás.
+  const cells = clawdCells('work', { ...state, agents: 2 }, 3000, 26).flat()
+  expect(cells.some(c => c.fg === 'mini')).toBe(true)
+  expect(clawdCells('work', state, 3000, 26).flat().some(c => c.fg === 'mini')).toBe(false)
+})
+
+test('el ánimo de Clawd sigue al turno, al plan y al uso', () => {
+  const base = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: 60_000, sinceStartMs: 600_000 }
+  expect(clawdMood(base)).toBe('idle')
+  expect(clawdMood({ ...base, sinceTurnMs: null, sinceStartMs: 0 })).toBe('greet')
+  expect(clawdMood({ ...base, sinceTurnMs: null, sinceStartMs: GREET_MS })).toBe('idle')
+  expect(clawdMood({ ...base, sinceTurnMs: PLAY_AFTER_MS })).toBe('play')
+  expect(clawdMood({ ...base, isBusy: true })).toBe('work')
+  expect(clawdMood({ ...base, isPlanDone: true })).toBe('cheer')
+  expect(clawdMood({ ...base, sinceTurnMs: 0 })).toBe('party')
+  expect(clawdMood({ ...base, sinceTurnMs: PARTY_MS })).toBe('idle')
+  expect(clawdMood({ ...base, usage: 80 })).toBe('nervous')
+  expect(clawdMood({ ...base, usage: 80, isBusy: true })).toBe('nervous')
+  expect(clawdMood({ ...base, usage: 80, sinceTurnMs: 0 })).toBe('party')
+  expect(clawdMood({ ...base, usage: 100, sinceTurnMs: 0 })).toBe('sleep')
+  // Si Claude sigue trabajando con el límite agotado, no se duerme.
+  expect(clawdMood({ ...base, usage: 100, isBusy: true })).toBe('nervous')
+  expect(clawdMood({ ...base, usage: null })).toBe('idle')
+})
+
+test('wrap y clean respetan el ancho', () => {
+  expect(wrap('uno dos tres cuatro', 8, 3)).toEqual(['uno dos', 'tres', 'cuatro'])
+  expect(wrap('uno dos tres cuatro', 8, 2)).toEqual(['uno dos', 'tres cu…'])
+  expect(wrap('hola', 8, 0)).toEqual([])
+  expect(wrap('', 8, 2)).toEqual([])
+  expect(clean(42)).toBe('')
+})
+
+test('planRows nunca supera el alto si hay sitio para el paso y los resúmenes', () => {
+  const statuses: StepStatus[] = ['done', 'in_progress', 'pending']
+  for (let n = 1; n <= 10; n++) {
+    for (let current = 0; current < n; current++) {
+      const steps = Array.from({ length: n }, (_, i): Step => ({
+        id: String(i),
+        text: `Paso ${i} con un texto largo para ocupar varias líneas`,
+        status: statuses[i < current ? 0 : i === current ? 1 : 2]!,
+      }))
+      for (let max = 3; max <= 14; max++) {
+        const rows = planRows(steps, 24, max)
+        const height = rows.reduce((h, r) => h + (r.kind === 'step' ? r.lines.length : 1), 0)
+        expect(height).toBeLessThanOrEqual(max)
+        expect(rows.some(r => r.kind === 'step' && r.status === 'in_progress')).toBe(true)
+      }
+    }
+  }
+})
+
+test('las lecturas del límite se acotan, se interpolan y empiezan de cero en otra ventana', () => {
+  const MIN = 60_000
+  const resetsAt = NOW + 4 * 60 * MIN
+  const limit = (percentUsed: number, reset = resetsAt) => ({
+    kind: 'five_hour',
+    percentUsed,
+    resetsAt: new Date(reset).toISOString(),
+  })
+  const pointsPerHour = (pace: number | null) => Math.round((pace ?? NaN) * 60 * MIN * 10) / 10
+  let list: Sample[] = []
+  for (let s = 0; s <= 2 * 3600; s += 5) list = addSample(list, { at: NOW + s * 1000, percent: s / 360, resetsAt })
+  expect(list.length).toBeLessThanOrEqual(63)
+  const now = NOW + 120 * MIN
+  expect(pointsPerHour(recentPace(list, limit(20), now))).toBe(10)
+
+  // 40 puntos tras una pausa de 4 h: a la última hora le toca una cuarta parte.
+  const paused = addSample([{ at: NOW - 240 * MIN, percent: 10, resetsAt }], { at: NOW, percent: 50, resetsAt })
+  expect(pointsPerHour(recentPace(paused, limit(50), NOW))).toBe(10)
+
+  // Sin media hora de lecturas o con las de otra ventana no hay ritmo reciente.
+  expect(recentPace([{ at: NOW, percent: 10, resetsAt }], limit(20), NOW + 29 * MIN)).toBe(null)
+  expect(recentPace(list, limit(20, resetsAt + 300 * MIN), now)).toBe(null)
+  expect(addSample(list, { at: now, percent: 30, resetsAt: resetsAt + 300 * MIN }).length).toBe(1)
+  expect(addSample(list, { at: now, percent: 1, resetsAt }).length).toBe(1)
+  // Una bajada de un punto, por redondeo, no borra las lecturas.
+  expect(addSample(list, { at: now, percent: (list.at(-1)?.percent ?? 0) - 1, resetsAt }).length).toBeGreaterThan(1)
+  // Lo guardado con otra forma no se usa.
+  expect(toSamples([{ at: 1, percent: 2, resetsAt: 3 }])).toEqual([{ at: 1, percent: 2, resetsAt: 3 }])
+  expect(toSamples([{ at: 1, percent: '2', resetsAt: 3 }])).toBe(null)
+  expect(toSamples('x')).toBe(null)
+})

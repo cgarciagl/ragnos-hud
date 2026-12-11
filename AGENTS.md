@@ -38,7 +38,7 @@ Claude Code impone dos reglas al repartir el código (si no, rechaza el módulo)
 
 - Ejecuta `claude plugin validate .` si tienes Claude Code disponible. Si falla, Claude Code no carga el mod.
 - Llama a `$.env.get` siempre con el nombre de la variable como texto literal (`$.env.get('HOME')`), nunca con una variable o un helper: Claude Code rechaza el módulo completo.
-- Ejecuta las pruebas con `claude plugin test .`. Comprueban, entre otras cosas, el ancho de cada línea.
+- Ejecuta las pruebas con `claude plugin test .`. Comprueban, entre otras cosas, el ancho de cada línea. Están en `tests/`, una por área (`plan`, `limits`, `footer`, `layout`, `clawd`, `options`, `pure`), y comparten el motor simulado y los atajos de `tests/helpers.tsx`.
 - Comprueba que el módulo compila con todo lo que importa, por ejemplo con `pnpm dlx esbuild hooks/register.tsx --bundle --external:claude-code --loader:.tsx=tsx --jsx=preserve --format=esm > /dev/null`.
 - Cada línea del panel debe medir exactamente 30 columnas (`SIDEBAR_W`). Pasa por `clean` todo texto que venga de fuera y no uses emojis como símbolos.
 - `PLAN_PROMPT` y la descripción de la herramienta `plan` ocupan contexto en todas las sesiones: mantenlos breves.

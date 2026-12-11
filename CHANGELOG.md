@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.16.1] - 2026-12-11
+
+- Las pruebas se dividen por áreas (plan, límites, pie, diseño, Clawd, opciones y funciones puras).
+
 ## [0.16.0] - 2026-12-11
 
 - Nueva opción `lang`: el panel, el comando `/ragnos` y los avisos pueden ir en inglés (`en`). Por defecto siguen en español.
