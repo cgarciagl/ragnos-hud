@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { CLAWD_ROWS, PARTY_MS } from '../hooks/clawd'
+import { BIG_ROWS, CLAWD_ROWS, PARTY_MS } from '../hooks/clawd'
 import { WIDTH, LIMITS, start, draw, publish, startTurn, endTurn, has, sprite, colors } from './helpers'
 
 test('Clawd aparece solo si sobra alto, camina durante el turno y salta al terminarlo', async ($, on) => {
@@ -10,7 +10,8 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
   // En el escritorio Clawd se pinta con fondos y las filas siguen midiendo el ancho del panel.
   // Allí no hay filas de marco y Clawd va en una sola fila del alto de cuatro, sin bloques de cuadrante.
   const desktop = await draw($, 40, 'desktop')
-  expect(desktop.length).toBe((await draw($)).length - 2 - (CLAWD_ROWS - 1))
+  // Con 40 filas, en la terminal sale el Clawd grande.
+  expect(desktop.length).toBe((await draw($)).length - 2 - (BIG_ROWS - 1))
   expect(sprite(desktop)).toBe('')
   const ui = await $.ui.mount({
     plugin: 'ragnos-hud',
@@ -31,6 +32,12 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
     expect((await draw($, height)).length, `alto ${height}`).toBeLessThanOrEqual(height)
   }
   expect((await colors($)).has('clawd_body')).toBe(true)
+  // El Clawd grande de la terminal lleva el brillo de los ojos; el pequeño, con menos alto, no cabe con él.
+  expect((await colors($)).has('#ffffff')).toBe(true)
+  const sizes = new Set<number>()
+  for (let height = 10; height <= 40; height++) sizes.add(sprite(await draw($, height)).split('\n').filter(Boolean).length)
+  expect([...sizes].some(n => n > 0 && n <= CLAWD_ROWS)).toBe(true)
+  expect([...sizes].some(n => n > CLAWD_ROWS)).toBe(true)
 
   // Durante el turno camina: cambia de sitio con el tiempo.
   await startTurn($)

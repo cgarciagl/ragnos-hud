@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { CLAWD_ROWS, clawdCanvas, clawdCells, clawdFine, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
+import { BIG_ROWS, CLAWD_ROWS, clawdBigCells, clawdCanvas, clawdCells, clawdFine, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
 import type { ClawdMood } from '../hooks/clawd'
 import { clean, isMonoSafe, planRows, widthOf, wrap } from '../hooks/plan'
 import { WORDS } from '../hooks/text'
@@ -173,4 +173,20 @@ test('el detalle fino de Clawd dobla la resolución y le pone brillo en los ojos
   expect(count('mouth')).toBe(4)
   expect(count('shine')).toBeGreaterThan(10)
   expect(count('eye')).toBe(6)
+})
+
+test('el Clawd grande de la terminal mide el doble de alto, cabe en el ancho y lleva brillo en los ojos', () => {
+  const state = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: null, sinceStartMs: 60_000 }
+  const moods: ClawdMood[] = ['greet', 'work', 'party', 'cheer', 'nervous', 'sleep', 'play', 'idle']
+  for (const mood of moods) {
+    for (const now of [0, 1000, 5000, 9000]) {
+      const rows = clawdBigCells(mood, { ...state, sinceStartMs: now }, now, 26)
+      expect(rows.length).toBe(BIG_ROWS)
+      for (const row of clawdText(rows)) expect(widthOf(row), `${mood} ${now}`).toBe(26)
+    }
+  }
+  const idle = clawdBigCells('idle', state, 1000, 26).flat()
+  expect(idle.some(c => c.fg === 'eye' && c.bg === 'glint')).toBe(true)
+  expect(idle.some(c => c.fg === 'mouth' || c.bg === 'mouth')).toBe(true)
+  expect(idle.some(c => c.fg === 'shine' || c.bg === 'shine')).toBe(true)
 })

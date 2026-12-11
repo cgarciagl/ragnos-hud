@@ -1,8 +1,8 @@
 import type { Color, EngineInterface, RenderInput } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
 import { ACTIVE, BLINK_MS, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
-import { CLAWD_ROWS, clawdCanvas, clawdCells, clawdFine, clawdMood, fitsText, frameMs } from './clawd'
-import type { Cell, FineInk } from './clawd'
+import { BIG_ROWS, CLAWD_ROWS, clawdBigCells, clawdCanvas, clawdCells, clawdFine, clawdMood, fitsText, frameMs } from './clawd'
+import type { Cell, FineInk, Ink } from './clawd'
 import { hudOptions, words } from './options'
 import { isFinished, isMonoSafe, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
@@ -380,13 +380,21 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   }
   const mood = clawdMood(clawdState)
   // Dormido se ve apagado.
-  const inkColor = (ink: Cell['fg']) => (ink === null ? null : mood === 'sleep' && ink === 'body' ? C.label : INK[ink])
+  const inkColor = (ink: Ink | null) => (ink === null ? null : mood === 'sleep' && ink === 'body' ? C.label : INK[ink])
+  // El brillo de los ojos y la boca solo salen con detalle fino.
+  const fineColor = (ink: FineInk | null): Color | null => {
+    if (ink === 'glint') return INK.eye ? '#ffffff' : null
+    if (ink === 'mouth') return INK.eye
+    // Dormido, apagado también el borde de luz.
+    if (ink === 'shine' && mood === 'sleep') return C.label
+    return inkColor(ink)
+  }
   // En la terminal: las celdas seguidas con los mismos colores van en un solo Text, con bloques de cuadrante.
   const clawdLine = (row: Cell[]) => {
     const runs: { text: string; color: Color | null; bg: Color | null }[] = []
     for (const cell of row) {
-      const color = inkColor(cell.fg)
-      const bg = cell.ch === ' ' ? null : inkColor(cell.bg)
+      const color = fineColor(cell.fg)
+      const bg = cell.ch === ' ' ? null : fineColor(cell.bg)
       const last = runs.at(-1)
       if (last && last.color === color && last.bg === bg) last.text += cell.ch
       else runs.push({ text: cell.ch, color, bg })
@@ -402,13 +410,6 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // Fuera de la terminal, los bloques de cuadrante dejan huecos y rayas: cada tramo de píxeles es un Box con
   // fondo, colocado en medias celdas dentro de un Box del alto de Clawd, sin huecos entre filas.
   // Con el detalle fino: subpíxeles de un cuarto de celda, con brillo en los ojos, boca y luz arriba.
-  const fineColor = (ink: FineInk | null): Color | null => {
-    if (ink === 'glint') return INK.eye ? '#ffffff' : null
-    if (ink === 'mouth') return INK.eye
-    // Dormido, apagado también el borde de luz.
-    if (ink === 'shine' && mood === 'sleep') return C.label
-    return inkColor(ink)
-  }
   const clawdArt = (canvas: ReturnType<typeof clawdCanvas>) => {
     const parts: any[] = []
     clawdFine(canvas).forEach((row, y) => {
@@ -439,14 +440,17 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     )
   }
   const isClawdShown = options.clawd && bodyRows > 0 && spare >= CLAWD_ROWS
+  // En la terminal, con alto de sobra, Clawd al doble de tamaño y con el detalle de la app.
+  const isClawdBig = isClawdShown && !isPainted && spare >= BIG_ROWS
+  const clawdRows = isClawdBig ? BIG_ROWS : isClawdShown ? CLAWD_ROWS : 0
   const clawd = !isClawdShown
     ? []
     : isPainted
       ? [clawdArt(clawdCanvas(mood, clawdState, now, INNER))]
-      : clawdCells(mood, clawdState, now, INNER).map(clawdLine)
+      : (isClawdBig ? clawdBigCells : clawdCells)(mood, clawdState, now, INNER).map(clawdLine)
   // El ritmo de redibujado sigue a la animación solo mientras Clawd se ve.
   noteClawd(isClawdShown ? frameMs(mood) : null)
-  const total = 3 + limitsSection.length + planLines.length + (isClawdShown ? CLAWD_ROWS : 0) + footer.length
+  const total = 3 + limitsSection.length + planLines.length + clawdRows + footer.length
   const dropped = bodyRows > 0 ? optional.slice(0, Math.max(0, total - bodyRows)) : []
   const keep = (row: (typeof optional)[number]) => !dropped.includes(row)
 

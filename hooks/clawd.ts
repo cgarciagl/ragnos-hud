@@ -9,7 +9,7 @@ export type ClawdMood = 'greet' | 'work' | 'party' | 'cheer' | 'nervous' | 'slee
 
 // Qué se pinta: el render traduce cada tinta a un color de la paleta. `eye` puede no tener color (hueco).
 export type Ink = 'body' | 'shine' | 'eye' | 'spark' | 'sweat' | 'ball' | 'mini' | 'fx'
-export type Cell = { ch: string; fg: Ink | null; bg: Ink | null }
+export type Cell = { ch: string; fg: FineInk | null; bg: FineInk | null }
 
 // Filas del dibujo. La de arriba queda casi siempre libre: es el aire para saltos, zetas y destellos.
 export const CLAWD_ROWS = 4
@@ -290,7 +290,7 @@ export function clawdCanvas(mood: ClawdMood, s: ClawdState, now: number, cols: n
 // Bloque de cuadrante según los píxeles encendidos: arriba-izq. 1, arriba-der. 2, abajo-izq. 4, abajo-der. 8.
 const QUAD = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'
 // Si una celda tiene más de dos tintas, gana la que más ocupa y, a igualdad, la de más arriba en esta lista.
-const RANK: Ink[] = ['body', 'mini', 'eye', 'shine', 'spark', 'sweat', 'ball', 'fx']
+const RANK: FineInk[] = ['body', 'mini', 'eye', 'shine', 'mouth', 'glint', 'spark', 'sweat', 'ball', 'fx']
 
 // --- Detalle fino: fuera de la terminal cada píxel se dibuja con 2×2 subpíxeles, y caben más rasgos. ---
 
@@ -328,28 +328,31 @@ export function clawdFine(c: Canvas): (FineInk | null)[][] {
 }
 
 // Un texto suelto solo se pone si cabe y no tapa ningún píxel.
-export function fitsText(c: Canvas, row: number, col: number, length: number, cols: number) {
-  if (row < 0 || row >= CLAWD_ROWS || col < 0 || col + length > cols) return false
+// Píxeles de cualquier detalle (2×2 por celda) y textos sueltos, en celdas.
+type Grid = { px: (FineInk | null)[][]; text: Canvas['text'] }
+
+export function fitsText(c: Grid, row: number, col: number, length: number, cols: number) {
+  if (row < 0 || row >= c.px.length / 2 || col < 0 || col + length > cols) return false
   for (let x = 2 * col; x < 2 * (col + length); x++) {
     if (c.px[2 * row]?.[x] !== null || c.px[2 * row + 1]?.[x] !== null) return false
   }
   return true
 }
 
-function toCells(c: Canvas, cols: number): Cell[][] {
+function toCells(c: Grid, cols: number): Cell[][] {
   const rows: Cell[][] = []
-  for (let r = 0; r < CLAWD_ROWS; r++) {
+  for (let r = 0; r < c.px.length / 2; r++) {
     const row: Cell[] = []
     const top = c.px[2 * r]!
     const bottom = c.px[2 * r + 1]!
     for (let col = 0; col < cols; col++) {
-      const px: (Ink | null)[] = [top[2 * col]!, top[2 * col + 1]!, bottom[2 * col]!, bottom[2 * col + 1]!]
-      const inks = [...new Set(px.filter((p): p is Ink => p !== null))]
+      const px: (FineInk | null)[] = [top[2 * col] ?? null, top[2 * col + 1] ?? null, bottom[2 * col] ?? null, bottom[2 * col + 1] ?? null]
+      const inks = [...new Set(px.filter((p): p is FineInk => p !== null))]
       if (!inks.length) {
         row.push({ ch: ' ', fg: null, bg: null })
         continue
       }
-      const count = (ink: Ink) => px.filter(p => p === ink).length
+      const count = (ink: FineInk) => px.filter(p => p === ink).length
       inks.sort((a, b) => count(b) - count(a) || RANK.indexOf(a) - RANK.indexOf(b))
       const [fg, bg] = inks
       // Con huecos, los píxeles de otras tintas se pintan con la principal; sin huecos, la segunda va de fondo.
@@ -366,6 +369,18 @@ function toCells(c: Canvas, cols: number): Cell[][] {
     chars.forEach((ch, i) => (cells[col + i] = { ch, fg: ink, bg: null }))
   }
   return rows
+}
+
+// En la terminal, si sobra alto: Clawd al doble de tamaño (CLAWD_ROWS × 2 filas) con el detalle fino de la app,
+// en bloques de cuadrante. La escena se calcula a media anchura y cada píxel ocupa una celda entera.
+export const BIG_ROWS = CLAWD_ROWS * 2
+
+export function clawdBigCells(mood: ClawdMood, s: ClawdState, now: number, cols: number): Cell[][] {
+  const canvas = clawdCanvas(mood, s, now, Math.floor(cols / 2))
+  const fine = clawdFine(canvas).map(row => [...row, ...Array<FineInk | null>(Math.max(0, 2 * cols - row.length)).fill(null)])
+  // Los textos (saludo, zetas, destellos) van en la celda de arriba a la izquierda de las cuatro que ocupan ahora.
+  const text = canvas.text.flatMap(t => (fitsText(canvas, t.row, t.col, [...t.text].length, Math.floor(cols / 2)) ? [{ ...t, row: 2 * t.row, col: 2 * t.col }] : []))
+  return toCells({ px: fine, text }, cols)
 }
 
 // Las filas como texto, para las pruebas.

@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.18.0] - 2026-12-11
+
+- En la terminal, si sobran al menos 8 filas, Clawd sale al doble de tamaño con el mismo detalle que en la app de escritorio: brillo en los ojos, sonrisa y borde de luz. Con menos sitio sigue el Clawd de 4 filas.
+
 ## [0.17.1] - 2026-12-11
 
 - Corrige una prueba de Clawd en la app de escritorio tras el nuevo detalle fino.
