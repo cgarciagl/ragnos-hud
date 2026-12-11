@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.17.1] - 2026-12-11
+
+- Corrige una prueba de Clawd en la app de escritorio tras el nuevo detalle fino.
+
 ## [0.17.0] - 2026-12-11
 
 - Los ojos de Clawd son negros en la terminal y en la app de escritorio, con cualquier tema.

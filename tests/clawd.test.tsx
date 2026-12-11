@@ -24,7 +24,9 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
   expect(boxes.some(b => b.props.height === CLAWD_ROWS && b.props.width === WIDTH - 4)).toBe(true)
   const pixels = boxes.filter(b => b.props.position === 'absolute' && b.props.backgroundColor === 'clawd_body')
   expect(pixels.length).toBeGreaterThan(3)
-  for (const p of pixels) expect((p.props.height as number) * 2 % 1).toBe(0)
+  // Subpíxeles de un cuarto de celda: el detalle fino.
+  for (const p of pixels) expect(p.props.height).toBe(0.25)
+  expect(boxes.some(b => b.props.position === 'absolute' && b.props.backgroundColor === '#ffffff')).toBe(true)
   for (let height = 8; height <= 40; height++) {
     expect((await draw($, height)).length, `alto ${height}`).toBeLessThanOrEqual(height)
   }
