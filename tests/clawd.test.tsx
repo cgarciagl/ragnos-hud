@@ -35,7 +35,9 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
   // El Clawd grande de la terminal lleva el brillo de los ojos; el pequeño, con menos alto, no cabe con él.
   expect((await colors($)).has('#ffffff'), 'brillo').toBe(true)
   const sizes = new Set<number>()
-  for (let height = 10; height <= 40; height++) sizes.add(sprite(await draw($, height)).split('\n').filter(Boolean).length)
+  // Filas con bloques que no son barras ni marcos (las del cuerpo entero solo llevan █).
+  const clawdRows = (rows: string[]) => rows.filter(r => /[█▀▄▌▐▖▗▘▝▛▜▙▟▚▞]/.test(r) && !/[%░═]/.test(r)).length
+  for (let height = 10; height <= 40; height++) sizes.add(clawdRows(await draw($, height)))
   expect([...sizes].some(n => n > 0 && n <= CLAWD_ROWS), `pequeño ${[...sizes]}`).toBe(true)
   expect([...sizes].some(n => n > CLAWD_ROWS), `grande ${[...sizes]}`).toBe(true)
 
