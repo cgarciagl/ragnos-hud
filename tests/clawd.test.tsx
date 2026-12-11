@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
-import { PARTY_MS } from '../hooks/clawd'
-import { LIMITS, start, draw, publish, startTurn, endTurn, has, sprite, colors } from './helpers'
+import { CLAWD_ROWS, PARTY_MS } from '../hooks/clawd'
+import { WIDTH, LIMITS, start, draw, publish, startTurn, endTurn, has, sprite, colors } from './helpers'
 
 test('Clawd aparece solo si sobra alto, camina durante el turno y salta al terminarlo', async ($, on) => {
   const { clock } = await start($, on)
@@ -8,7 +8,23 @@ test('Clawd aparece solo si sobra alto, camina durante el turno y salta al termi
   expect(sprite(await draw($))).not.toBe('')
   expect(sprite(await draw($, 10))).toBe('')
   // En el escritorio Clawd se pinta con fondos y las filas siguen midiendo el ancho del panel.
-  expect((await draw($, 40, 'desktop')).length).toBe((await draw($)).length)
+  // Allí no hay filas de marco y Clawd va en una sola fila del alto de cuatro, sin bloques de cuadrante.
+  const desktop = await draw($, 40, 'desktop')
+  expect(desktop.length).toBe((await draw($)).length - 2 - (CLAWD_ROWS - 1))
+  expect(sprite(desktop)).toBe('')
+  const ui = await $.ui.mount({
+    plugin: 'ragnos-hud',
+    component: 'Pane',
+    requestId: 'ragnos-hud',
+    surface: 'desktop',
+    props: { title: 'RAGNOS', isFocused: false, bodyColumns: WIDTH, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  })
+  const boxes = await ui.findAll({ type: 'Box' })
+  await ui.unmount()
+  expect(boxes.some(b => b.props.height === CLAWD_ROWS && b.props.width === WIDTH - 4)).toBe(true)
+  const pixels = boxes.filter(b => b.props.position === 'absolute' && b.props.backgroundColor === 'clawd_body')
+  expect(pixels.length).toBeGreaterThan(3)
+  for (const p of pixels) expect((p.props.height as number) * 2 % 1).toBe(0)
   for (let height = 8; height <= 40; height++) {
     expect((await draw($, height)).length, `alto ${height}`).toBeLessThanOrEqual(height)
   }

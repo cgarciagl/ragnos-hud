@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.16.4] - 2026-12-11
+
+- En la app de escritorio el panel se dibuja de otra forma: el marco es un borde redondeado, los separadores son rayas continuas, las barras van pintadas sin el fondo a cuadros y Clawd se pinta píxel a píxel, sin huecos entre filas.
+
 ## [0.16.3] - 2026-12-11
 
 - Las pruebas de funciones puras corren también con Node, sin Claude Code (`.github/scripts/pure-tests.sh`), y cubren las etiquetas de límites, la proyección, los glifos del escritorio y los textos en inglés.

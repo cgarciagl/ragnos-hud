@@ -106,7 +106,8 @@ const MINI = [
 
 const INK: Record<string, Ink> = { B: 'body', H: 'shine', E: 'eye', M: 'mini', S: 'spark', W: 'sweat', O: 'ball' }
 
-type Canvas = { px: (Ink | null)[][]; text: { row: number; col: number; text: string; ink: Ink }[] }
+// Los píxeles (2 por celda en cada sentido) y los textos sueltos, en celdas.
+export type Canvas = { px: (Ink | null)[][]; text: { row: number; col: number; text: string; ink: Ink }[] }
 
 function stamp(c: Canvas, sprite: string[], x: number, y: number) {
   sprite.forEach((line, dy) =>
@@ -263,6 +264,11 @@ function idle({ c, now, center, ground }: Ctx) {
 
 // Las celdas de Clawd para `cols` columnas y CLAWD_ROWS filas. `now`: la hora, que mueve todo.
 export function clawdCells(mood: ClawdMood, s: ClawdState, now: number, cols: number): Cell[][] {
+  return toCells(clawdCanvas(mood, s, now, cols), cols)
+}
+
+// Los píxeles de Clawd, para las superficies que los pintan uno a uno en vez de con bloques de cuadrante.
+export function clawdCanvas(mood: ClawdMood, s: ClawdState, now: number, cols: number): Canvas {
   const W = cols * 2
   const c: Canvas = { px: Array.from({ length: CLAWD_ROWS * 2 }, () => Array<Ink | null>(W).fill(null)), text: [] }
   const span = Math.max(0, W - ART_W)
@@ -278,13 +284,22 @@ export function clawdCells(mood: ClawdMood, s: ClawdState, now: number, cols: nu
   else if (mood === 'play') play(ctx)
   else idle(ctx)
   if (mood !== 'work' && mood !== 'nervous') minis(c, now, s, center, -1, ctx.ground)
-  return toCells(c, cols)
+  return c
 }
 
 // Bloque de cuadrante según los píxeles encendidos: arriba-izq. 1, arriba-der. 2, abajo-izq. 4, abajo-der. 8.
 const QUAD = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'
 // Si una celda tiene más de dos tintas, gana la que más ocupa y, a igualdad, la de más arriba en esta lista.
 const RANK: Ink[] = ['body', 'mini', 'eye', 'shine', 'spark', 'sweat', 'ball', 'fx']
+
+// Un texto suelto solo se pone si cabe y no tapa ningún píxel.
+export function fitsText(c: Canvas, row: number, col: number, length: number, cols: number) {
+  if (row < 0 || row >= CLAWD_ROWS || col < 0 || col + length > cols) return false
+  for (let x = 2 * col; x < 2 * (col + length); x++) {
+    if (c.px[2 * row]?.[x] !== null || c.px[2 * row + 1]?.[x] !== null) return false
+  }
+  return true
+}
 
 function toCells(c: Canvas, cols: number): Cell[][] {
   const rows: Cell[][] = []
@@ -312,8 +327,7 @@ function toCells(c: Canvas, cols: number): Cell[][] {
   for (const { row, col, text, ink } of c.text) {
     const chars = Array.from(text)
     const cells = rows[row]
-    if (!cells || col < 0 || col + chars.length > cols) continue
-    if (chars.some((_, i) => cells[col + i]!.fg !== null)) continue
+    if (!cells || !fitsText(c, row, col, chars.length, cols)) continue
     chars.forEach((ch, i) => (cells[col + i] = { ch, fg: ink, bg: null }))
   }
   return rows

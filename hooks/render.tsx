@@ -1,7 +1,7 @@
 import type { Color, EngineInterface, RenderInput } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
 import { ACTIVE, BLINK_MS, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
-import { CLAWD_ROWS, clawdCells, clawdMood, frameMs } from './clawd'
+import { CLAWD_ROWS, clawdCanvas, clawdCells, clawdMood, fitsText, frameMs } from './clawd'
 import type { Cell } from './clawd'
 import { hudOptions, words } from './options'
 import { isFinished, isMonoSafe, padTo, planRows, widthOf, wrap } from './plan'
@@ -49,14 +49,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     </Text>
   )
   // Fuera de la terminal, cada glifo que la fuente puede no tener va en un Box de su ancho, para que no desplace
-  // la fila; los bloques llenos (█) se pintan como fondo, que ocupa el alto entero de la fila.
+  // la fila; los bloques de las barras (█ ▒ ░) se pintan como fondo de su color, que llena la celda.
+  const isShade = (ch: string) => ch === '█' || ch === '▒' || ch === '░'
   const T = (txt: string, color: Color, o: { bold?: boolean } = {}) => {
     if (!isPainted || [...txt].every(isMonoSafe)) return plain(txt, color, o)
     // Tramos de glifos seguros, de bloques llenos y de un solo glifo dudoso.
     const first = (s: string) => [...s][0] ?? ''
     const pieces = [...txt].reduce<string[]>((list, ch) => {
       const last = list.at(-1)
-      const isSame = last !== undefined && (isMonoSafe(ch) ? isMonoSafe(first(last)) : ch === '█' && first(last) === '█')
+      const isSame = last !== undefined && (isMonoSafe(ch) ? isMonoSafe(first(last)) : isShade(ch) && first(last) === ch)
       if (isSame) list[list.length - 1] += ch
       else list.push(ch)
       return list
@@ -64,7 +65,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     return pieces.map(piece => {
       if (isMonoSafe(first(piece))) return plain(piece, color, o)
       const width = widthOf(piece)
-      return first(piece) === '█' ? (
+      return isShade(first(piece)) ? (
         <Box width={width} backgroundColor={color}>
           <Text>{' '.repeat(width)}</Text>
         </Box>
@@ -73,23 +74,53 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       )
     })
   }
-  const edge = (children: any) => (
-    <Box width={W}>
-      {T('║ ', C.frame)}
+  // Fuera de la terminal el alto de línea deja huecos entre filas, así que no se dibuja nada vertical con
+  // caracteres: el marco es el borde del Box raíz, las filas miden dos columnas menos y llevan un espacio a cada
+  // lado, y los separadores son una raya de fondo.
+  const RW = isPainted ? W - 2 : W
+  const padded = (children: any) => (
+    <Box width={RW}>
+      {plain(' ', C.frame, {})}
       {children}
-      {T(' ║', C.frame)}
+      {plain(' ', C.frame, {})}
     </Box>
   )
+  const stroke = (color: Color) => (
+    <Box flexGrow={1} height={1}>
+      <Box position="absolute" top={0.45} left={0.25} right={0.25} height={0.1} backgroundColor={color} />
+    </Box>
+  )
+  const paintedRule = (title: string, titleColor: Color, lineColor: Color, time: string) => (
+    <Box width={RW}>
+      {title ? plain(` ${title} `, titleColor, { bold: true }) : null}
+      {stroke(lineColor)}
+      {time ? plain(time, isBusy ? C.accent : C.label, {}) : null}
+    </Box>
+  )
+  const edge = (children: any) =>
+    isPainted ? (
+      padded(children)
+    ) : (
+      <Box width={W}>
+        {T('║ ', C.frame)}
+        {children}
+        {T(' ║', C.frame)}
+      </Box>
+    )
   // Bordes de la sección LÍMITES: gruesos y en el color de acento para distinguirla.
-  const hot = (children: any) => (
-    <Box width={W}>
-      {T('┃ ', C.hot, { bold: true })}
-      {children}
-      {T(' ┃', C.hot, { bold: true })}
-    </Box>
-  )
+  const hot = (children: any) =>
+    isPainted ? (
+      padded(children)
+    ) : (
+      <Box width={W}>
+        {T('┃ ', C.hot, { bold: true })}
+        {children}
+        {T(' ┃', C.hot, { bold: true })}
+      </Box>
+    )
   // Separador con un título a la izquierda y la duración del turno a la derecha, ambos opcionales.
   const rule = (title: string, time: string) => {
+    if (isPainted) return paintedRule(title, C.accent, C.frame, time)
     const start = title ? `╠═[ ${title} ]` : '╠'
     const end = time ? '═╣' : '╣'
     return (
@@ -101,7 +132,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       </Box>
     )
   }
-  const frame = (l: string, r: string) => <Box width={W}>{T(l + '═'.repeat(W - 2) + r, C.frame)}</Box>
+  const frame = (l: string, r: string) => (isPainted ? null : <Box width={W}>{T(l + '═'.repeat(W - 2) + r, C.frame)}</Box>)
   const bar = (fraction: number, len: number, color: Color) => {
     const n = Math.round(Math.max(0, Math.min(1, fraction)) * len)
     return [T('█'.repeat(n), color), T('░'.repeat(len - n), C.faint)]
@@ -137,7 +168,8 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     for (let i = 0; i < len; i++) {
       if (i === mark) add('┃', C.text)
       else if (i < fill) add('█', ahead && i > mark ? over : base)
-      else if (i < mark) add('▒', C.faint)
+      // Fuera de la terminal el ▒ se pinta como fondo: va en otro gris para distinguirlo de lo que queda.
+      else if (i < mark) add('▒', isPainted ? C.label : C.faint)
       else add('░', C.faint)
     }
     const cells = runs.map(({ cell, count, color }) => T(cell.repeat(count), color, { bold: cell === '┃' }))
@@ -162,7 +194,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     { label: '7d', ms: exhaustedIn(l7, now, { windowMs: D7, minElapsedMs: D1, pace: null }) },
   ]
   const limitsHead = `┣━┫ ${w.limits} ┣`
-  const limitsHeadLine = (
+  const limitsHeadLine = isPainted ? (
+    paintedRule(w.limits, C.hot, C.hot, '')
+  ) : (
     <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.hot, { bold: true })}</Box>
   )
   // Los reinicios de 5 h y 7 días o, si solo hay otras ventanas, los de las dos primeras.
@@ -307,8 +341,9 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   // La duración va en la cabecera del plan o, si no hay plan, en el separador del pie.
   const hasFooter = room > 0 && (shown.length > 0 || (!currentPlan && time !== ''))
   const footer = hasFooter ? [rule('', currentPlan ? '' : time), ...shown] : []
-  const left = Math.floor((INNER - HEADER.length) / 2)
-  const headerLine = edge(T((' '.repeat(left) + HEADER).padEnd(INNER), C.accent, { bold: true }))
+  // Fuera de la terminal, sin los degradados ▓▒░, que allí se ven como un fondo a cuadros.
+  const title = isPainted ? PALETTES.sobria.header : HEADER
+  const headerLine = edge(T((' '.repeat(Math.floor((INNER - title.length) / 2)) + title).padEnd(INNER), C.accent, { bold: true }))
   // Con muy poco alto, estas filas ceden su sitio, en este orden, para que nada quede fuera del panel.
   const optional = [resetLine, limitsHeadLine, headerLine]
   const PLAN_MIN = 3
@@ -333,56 +368,80 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const mood = clawdMood(clawdState)
   // Dormido se ve apagado.
   const inkColor = (ink: Cell['fg']) => (ink === null ? null : mood === 'sleep' && ink === 'body' ? C.label : INK[ink])
-  // Las celdas seguidas con los mismos colores van en un solo Text. Los bloques de cuadrante van cada uno en
-  // un Box de una columna: la fuente monoespaciada del escritorio puede no tenerlos y, sin él, desplazan la fila.
-  const isLoose = (ch: string) => ch !== ' ' && ch !== '█'
+  // En la terminal: las celdas seguidas con los mismos colores van en un solo Text, con bloques de cuadrante.
   const clawdLine = (row: Cell[]) => {
-    const runs: { text: string; color: Color | null; bg: Color | null; loose: boolean }[] = []
+    const runs: { text: string; color: Color | null; bg: Color | null }[] = []
     for (const cell of row) {
       const color = inkColor(cell.fg)
       const bg = cell.ch === ' ' ? null : inkColor(cell.bg)
-      const loose = isLoose(cell.ch)
       const last = runs.at(-1)
-      if (last && !loose && !last.loose && last.color === color && last.bg === bg) last.text += cell.ch
-      else runs.push({ text: cell.ch, color, bg, loose })
+      if (last && last.color === color && last.bg === bg) last.text += cell.ch
+      else runs.push({ text: cell.ch, color, bg })
     }
     return edge(
-      runs.map(({ text, color, bg, loose }) => {
-        // Fuera de la terminal el glifo no llena el alto de la fila y deja rayas: los bloques llenos se pintan
-        // como fondo de un Box, y el fondo de un cuadrante también va en su Box, que sí ocupa la fila entera.
-        if (isPainted && text[0] === '█' && color) {
-          return (
-            <Box width={text.length} backgroundColor={color}>
-              <Text>{' '.repeat(text.length)}</Text>
-            </Box>
+      runs.map(({ text, color, bg }) => (
+        <Text color={color ?? C.label} backgroundColor={bg ?? undefined}>
+          {text}
+        </Text>
+      )),
+    )
+  }
+  // Fuera de la terminal, los bloques de cuadrante dejan huecos y rayas: cada tramo de píxeles es un Box con
+  // fondo, colocado en medias celdas dentro de un Box del alto de Clawd, sin huecos entre filas.
+  const clawdArt = (canvas: ReturnType<typeof clawdCanvas>) => {
+    const parts: any[] = []
+    canvas.px.forEach((row, y) => {
+      for (let x = 0; x < row.length; ) {
+        const ink = row[x] ?? null
+        let end = x + 1
+        while (end < row.length && (row[end] ?? null) === ink) end++
+        const color = inkColor(ink)
+        if (color) {
+          parts.push(
+            <Box position="absolute" top={y / 2} left={x / 2} width={(end - x) / 2} height={0.5} backgroundColor={color} />,
           )
         }
-        const run = (
-          <Text color={color ?? C.label} backgroundColor={isPainted ? undefined : (bg ?? undefined)}>
-            {text}
-          </Text>
-        )
-        return loose ? (
-          <Box width={1} backgroundColor={isPainted ? (bg ?? undefined) : undefined}>
-            {run}
-          </Box>
-        ) : (
-          run
-        )
-      }),
+        x = end
+      }
+    })
+    for (const { row, col, text, ink } of canvas.text) {
+      if (!fitsText(canvas, row, col, [...text].length, INNER)) continue
+      parts.push(
+        <Box position="absolute" top={row} left={col}>
+          {T(text, inkColor(ink) ?? C.label)}
+        </Box>,
+      )
+    }
+    return padded(
+      <Box width={INNER} height={CLAWD_ROWS}>
+        {parts}
+      </Box>,
     )
   }
   const isClawdShown = options.clawd && bodyRows > 0 && spare >= CLAWD_ROWS
-  const clawd = isClawdShown ? clawdCells(mood, clawdState, now, INNER).map(clawdLine) : []
+  const clawd = !isClawdShown
+    ? []
+    : isPainted
+      ? [clawdArt(clawdCanvas(mood, clawdState, now, INNER))]
+      : clawdCells(mood, clawdState, now, INNER).map(clawdLine)
   // El ritmo de redibujado sigue a la animación solo mientras Clawd se ve.
   noteClawd(isClawdShown ? frameMs(mood) : null)
-  const total = 3 + limitsSection.length + planLines.length + clawd.length + footer.length
+  const total = 3 + limitsSection.length + planLines.length + (isClawdShown ? CLAWD_ROWS : 0) + footer.length
   const dropped = bodyRows > 0 ? optional.slice(0, Math.max(0, total - bodyRows)) : []
   const keep = (row: (typeof optional)[number]) => !dropped.includes(row)
 
-  // `mono`: en el escritorio el panel usa la fuente monoespaciada, como en la terminal, para que el marco cuadre.
+  // `mono`: en el escritorio el panel usa la fuente monoespaciada, como en la terminal, para que las filas cuadren.
+  // Allí el marco es el borde del Box.
   return (
-    <Box mono flexDirection="column" width={W} flexShrink={0} flexGrow={0}>
+    <Box
+      mono
+      flexDirection="column"
+      width={W}
+      flexShrink={0}
+      flexGrow={0}
+      borderStyle={isPainted ? 'round' : undefined}
+      borderColor={isPainted ? C.frame : undefined}
+    >
       {frame('╔', '╗')}
       {[headerLine, ...limitsSection].filter(keep)}
       {planLines}

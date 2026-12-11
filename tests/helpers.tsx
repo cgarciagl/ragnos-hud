@@ -111,12 +111,19 @@ export async function draw($: Engine, bodyRows = 40, surface: 'terminal' | 'desk
     },
   })
   const boxes = await ui.findAll({ type: 'Box' })
-  // Las filas miden el ancho del panel; los Box de una columna que llevan los bloques de Clawd van dentro de ellas.
-  const rows = boxes.filter(b => b.props.flexDirection !== 'column' && b.props.width === WIDTH).map(b => b.text)
+  // En la terminal las filas miden el ancho del panel. En el escritorio, dos columnas menos: el marco es el borde
+  // del Box raíz, y los separadores son una raya de fondo, así que su texto es más corto.
+  const isTerminal = surface === 'terminal'
+  const rowWidth = isTerminal ? WIDTH : WIDTH - 2
+  const rows = boxes.filter(b => b.props.flexDirection !== 'column' && b.props.width === rowWidth).map(b => b.text)
   // En el escritorio el panel solo cuadra con la fuente monoespaciada.
   expect(boxes[0]?.props.mono).toBe(true)
+  expect(boxes[0]?.props.borderStyle).toBe(isTerminal ? undefined : 'round')
   await ui.unmount()
-  for (const row of rows) expect(widthOf(row), row).toBe(WIDTH)
+  for (const row of rows) {
+    if (isTerminal) expect(widthOf(row), row).toBe(WIDTH)
+    else expect(widthOf(row) <= rowWidth, row).toBe(true)
+  }
   return rows
 }
 

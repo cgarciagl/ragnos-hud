@@ -1,7 +1,7 @@
 {
   "name": "ragnos-hud",
   "displayName": "Ragnos HUD",
-  "version": "0.16.3",
+  "version": "0.16.4",
   "description": "Ragnos HUD: panel lateral con los límites de uso, el plan en curso y el estado de la sesión",
   "icon": "./assets/icon.png",
   "homepage": "https://github.com/cgarciagl/ragnos-hud",
