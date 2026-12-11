@@ -45,7 +45,8 @@ export type Colors = { [K in keyof typeof NEON]: Color }
 const NEON_INK: Record<Ink, Color | null> = {
   body: 'clawd_body',
   shine: 'claudeShimmer',
-  eye: 'clawd_background',
+  // Negros con cualquier tema, como en la terminal oscura: `clawd_background` sale blanco con el tema claro.
+  eye: '#000000',
   spark: 'warning',
   sweat: 'suggestion',
   ball: 'suggestion',

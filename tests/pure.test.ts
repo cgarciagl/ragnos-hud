@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { CLAWD_ROWS, clawdCells, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
+import { CLAWD_ROWS, clawdCanvas, clawdCells, clawdFine, clawdMood, clawdText, GREET_MS, PARTY_MS, PLAY_AFTER_MS } from '../hooks/clawd'
 import type { ClawdMood } from '../hooks/clawd'
 import { clean, isMonoSafe, planRows, widthOf, wrap } from '../hooks/plan'
 import { WORDS } from '../hooks/text'
@@ -160,4 +160,17 @@ test('los textos en inglés miden lo mismo que en español donde el panel lo nec
       expect(widthOf(t) <= 24, t).toBe(true)
     }
   }
+})
+
+test('el detalle fino de Clawd dobla la resolución y le pone brillo en los ojos, boca y luz arriba', () => {
+  const state = { isBusy: false, isPlanDone: false, usage: 40, sinceTurnMs: null, sinceStartMs: 60_000 }
+  const canvas = clawdCanvas('idle', state, 1000, 26)
+  const fine = clawdFine(canvas)
+  expect(fine.length).toBe(canvas.px.length * 2)
+  expect(fine[0]!.length).toBe(canvas.px[0]!.length * 2)
+  const count = (ink: string) => fine.flat().filter(p => p === ink).length
+  expect(count('glint')).toBe(2)
+  expect(count('mouth')).toBe(4)
+  expect(count('shine')).toBeGreaterThan(10)
+  expect(count('eye')).toBe(6)
 })

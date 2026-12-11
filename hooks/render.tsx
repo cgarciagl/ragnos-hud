@@ -1,8 +1,8 @@
 import type { Color, EngineInterface, RenderInput } from 'claude-code'
 import type { Limit, Plan, StepStatus } from '../types'
 import { ACTIVE, BLINK_MS, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
-import { CLAWD_ROWS, clawdCanvas, clawdCells, clawdMood, fitsText, frameMs } from './clawd'
-import type { Cell } from './clawd'
+import { CLAWD_ROWS, clawdCanvas, clawdCells, clawdFine, clawdMood, fitsText, frameMs } from './clawd'
+import type { Cell, FineInk } from './clawd'
 import { hudOptions, words } from './options'
 import { isFinished, isMonoSafe, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
@@ -401,17 +401,24 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   }
   // Fuera de la terminal, los bloques de cuadrante dejan huecos y rayas: cada tramo de píxeles es un Box con
   // fondo, colocado en medias celdas dentro de un Box del alto de Clawd, sin huecos entre filas.
+  // Con el detalle fino: subpíxeles de un cuarto de celda, con brillo en los ojos, boca y luz arriba.
+  const fineColor = (ink: FineInk | null): Color | null => {
+    if (ink === 'glint') return INK.eye ? '#ffffff' : null
+    if (ink === 'mouth') return INK.eye
+    // Dormido, apagado también el borde de luz.
+    if (ink === 'shine' && mood === 'sleep') return C.label
+    return inkColor(ink)
+  }
   const clawdArt = (canvas: ReturnType<typeof clawdCanvas>) => {
     const parts: any[] = []
-    canvas.px.forEach((row, y) => {
+    clawdFine(canvas).forEach((row, y) => {
       for (let x = 0; x < row.length; ) {
-        const ink = row[x] ?? null
+        const color = fineColor(row[x] ?? null)
         let end = x + 1
-        while (end < row.length && (row[end] ?? null) === ink) end++
-        const color = inkColor(ink)
+        while (end < row.length && fineColor(row[end] ?? null) === color) end++
         if (color) {
           parts.push(
-            <Box position="absolute" top={y / 2} left={x / 2} width={(end - x) / 2} height={0.5} backgroundColor={color} />,
+            <Box position="absolute" top={y / 4} left={x / 4} width={(end - x) / 4} height={0.25} backgroundColor={color} />,
           )
         }
         x = end

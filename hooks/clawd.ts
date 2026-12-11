@@ -292,6 +292,41 @@ const QUAD = ' ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█'
 // Si una celda tiene más de dos tintas, gana la que más ocupa y, a igualdad, la de más arriba en esta lista.
 const RANK: Ink[] = ['body', 'mini', 'eye', 'shine', 'spark', 'sweat', 'ball', 'fx']
 
+// --- Detalle fino: fuera de la terminal cada píxel se dibuja con 2×2 subpíxeles, y caben más rasgos. ---
+
+// `glint`: el brillo de cada ojo; `mouth`: la boca, del color de los ojos.
+export type FineInk = Ink | 'glint' | 'mouth'
+
+// Los píxeles al doble de resolución, con brillo en los ojos, boca entre ellos y un borde de luz arriba de
+// cada parte del cuerpo.
+export function clawdFine(c: Canvas): (FineInk | null)[][] {
+  const fine: (FineInk | null)[][] = c.px.flatMap(row => {
+    const line = row.flatMap(ink => [ink, ink])
+    return [line, [...line]]
+  })
+  const at = (y: number, x: number) => fine[y]?.[x] ?? null
+  // Luz en el borde de arriba del cuerpo.
+  for (let y = 0; y < fine.length; y++) {
+    for (let x = 0; x < fine[y]!.length; x++) {
+      if (at(y, x) === 'body' && at(y - 1, x) === null) fine[y]![x] = 'shine'
+    }
+  }
+  c.px.forEach((row, y) => {
+    const eyes = row.flatMap((ink, x) => (ink === 'eye' ? [x] : []))
+    for (const x of eyes) fine[2 * y]![2 * x] = 'glint'
+    // Una sonrisa centrada entre cada par de ojos, justo debajo de ellos: las comisuras arriba y el centro abajo.
+    for (let i = 0; i + 1 < eyes.length; i += 2) {
+      const mid = eyes[i]! + eyes[i + 1]! + 1
+      const smile: [number, number][] = [[0, -2], [0, 1], [1, -1], [1, 0]]
+      for (const [dy, dx] of smile) {
+        const fy = 2 * y + 2 + dy
+        if (at(fy, mid + dx) === 'body') fine[fy]![mid + dx] = 'mouth'
+      }
+    }
+  })
+  return fine
+}
+
 // Un texto suelto solo se pone si cabe y no tapa ningún píxel.
 export function fitsText(c: Canvas, row: number, col: number, length: number, cols: number) {
   if (row < 0 || row >= CLAWD_ROWS || col < 0 || col + length > cols) return false
