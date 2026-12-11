@@ -4,12 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Cada lunes, el job `latest` prueba el plugin con la última versión de Claude Code.
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,3 +69,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/release.sh
+
+  # Aviso temprano: si una versión nueva de Claude Code cambia la API de los mods (por ejemplo `$.vcs`, que es
+  # experimental), este job falla antes de que lo noten quienes usan el plugin. No bloquea `main` ni las releases.
+  latest:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar la última versión de Claude Code
+        run: npm install -g @anthropic-ai/claude-code@latest && claude --version
+
+      - name: claude plugin validate
+        run: claude plugin validate .
+
+      - name: claude plugin test
+        run: claude plugin test .
+
+      - name: Abrir un issue si falla
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          version=$(claude --version 2>/dev/null | head -1 || echo "desconocida")
+          title="El plugin falla con Claude Code $version"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')" ]; then
+            gh issue create --title "$title" --body "La comprobación semanal con la última versión de Claude Code falló: $RUN_URL"
+          fi

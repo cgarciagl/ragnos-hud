@@ -2,6 +2,10 @@
 
 Cada versión de `.claude-plugin/plugin.json` tiene aquí su sección. Al llegar a `main`, la CI crea la etiqueta `vX.Y.Z` y una release de GitHub con el texto de esa sección.
 
+## [0.13.6] - 2026-12-11
+
+- La CI prueba cada lunes el plugin con la última versión de Claude Code y abre un issue si algo deja de funcionar.
+
 ## [0.13.5] - 2026-12-11
 
 - En la app de escritorio, los símbolos del panel (✓ ► ○ ▲ ↻ ┃…) van cada uno en su celda y las barras se pintan como fondo, así que las filas ya no se descuadran si la fuente no tiene algún símbolo.

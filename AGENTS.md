@@ -47,4 +47,4 @@ Claude Code impone dos reglas al repartir el código (si no, rechaza el módulo)
 
 `.github/workflows/ci.yml` repite estas comprobaciones en cada push a `main` y en cada PR, y falla si algún commit no sube `version` o si `CHANGELOG.md` no tiene la sección de la versión. En cada push a `main` que pase, crea la etiqueta y la release de la versión si aún no existen (`.github/scripts/release.sh`). Puedes comprobarlo antes con `.github/scripts/check-version.sh origin/main`.
 
-La CI instala una versión fija de Claude Code. Para usar una más nueva, cambia el número en `ci.yml` y comprueba antes que `claude plugin validate .` y `claude plugin test .` pasen con ella.
+La CI instala una versión fija de Claude Code. Para usar una más nueva, cambia el número en `ci.yml` y comprueba antes que `claude plugin validate .` y `claude plugin test .` pasen con ella. Cada lunes, el job `latest` repite `validate` y `test` con la última versión y, si fallan, abre un issue: es la señal para revisar el cambio de API y subir la versión fija. También se lanza a mano desde la pestaña Actions (`workflow_dispatch`).
