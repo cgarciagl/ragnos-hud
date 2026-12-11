@@ -1,7 +1,7 @@
 {
   "name": "ragnos-hud",
   "displayName": "Ragnos HUD",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Ragnos HUD: panel lateral con los límites de uso, el plan en curso y el estado de la sesión",
   "icon": "./assets/icon.png",
   "homepage": "https://github.com/cgarciagl/ragnos-hud",
@@ -50,6 +50,16 @@
       "title": "Avisos",
       "description": "Muestra un aviso cuando un límite pasa del 90 % y cuando la caché está a punto de caducar sin que escribas.",
       "default": false
+    },
+    "lang": {
+      "type": "string",
+      "title": "Idioma / Language",
+      "description": "Idioma del panel y de los avisos: es (español) o en (English).",
+      "options": [
+        "es",
+        "en"
+      ],
+      "default": "es"
     }
   }
 }

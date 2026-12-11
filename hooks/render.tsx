@@ -3,7 +3,7 @@ import type { Limit, Plan, StepStatus } from '../types'
 import { ACTIVE, BLINK_MS, D1, D7, H5, INNER, MARK, MIN_PLAN_ROWS, PALETTES, PAUSED, SIDEBAR_W } from './config'
 import { CLAWD_ROWS, clawdCells, clawdMood, frameMs } from './clawd'
 import type { Cell } from './clawd'
-import { hudOptions } from './options'
+import { hudOptions, words } from './options'
 import { isFinished, isMonoSafe, padTo, planRows, widthOf, wrap } from './plan'
 import type { PlanRow } from './plan'
 import { noteClawd, readHud } from './state'
@@ -38,6 +38,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
   const now = await $.clock.now()
   const W = SIDEBAR_W
   const options = hudOptions()
+  const w = words()
   const { colors: C, header: HEADER, ink: INK } = PALETTES[options.palette]
 
   // Fuera de la terminal (app de escritorio, VS Code, móvil) el panel usa la fuente monoespaciada del cliente.
@@ -160,7 +161,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     { label: '5h', ms: exhaustedIn(l5, now, { windowMs: H5, minElapsedMs: MIN_PROJECTION_MS, pace: pace5 }) },
     { label: '7d', ms: exhaustedIn(l7, now, { windowMs: D7, minElapsedMs: D1, pace: null }) },
   ]
-  const limitsHead = '┣━┫ LÍMITES ┣'
+  const limitsHead = `┣━┫ ${w.limits} ┣`
   const limitsHeadLine = (
     <Box width={W}>{T(limitsHead + '━'.repeat(W - limitsHead.length - 1) + '┫', C.hot, { bold: true })}</Box>
   )
@@ -174,7 +175,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
           .join(' · ')
   const resetLine = resets
     ? hot([T('↻ ', C.accent, { bold: true }), T(resets.padEnd(INNER - 2), C.label)])
-    : hot(T('sin datos de límites aún'.padEnd(INNER), C.faint))
+    : hot(T(w.noLimits.padEnd(INNER), C.faint))
   const limitsSection = [
     limitsHeadLine,
     ...(l5 ? [rateGauge('5h', l5, H5)] : []),
@@ -182,7 +183,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     ...otherLimits.map(l => rateGauge(limitLabel(l.kind), l, limitWindow(l.kind))),
     resetLine,
     ...exhausted.flatMap(({ label, ms }) =>
-      ms === null ? [] : [hot(T(`▲ ${label} al 100% en ~${dur(ms)}`.padEnd(INNER), C.warn, { bold: true }))],
+      ms === null ? [] : [hot(T(w.exhausts(label, dur(ms)).padEnd(INNER), C.warn, { bold: true }))],
     ),
   ]
 
@@ -216,15 +217,15 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     ])
   }
   const contextRow = ({ percent }: { percent: number }) =>
-    meter('ctx   ', percent, percent >= 85 ? C.bad : percent >= 70 ? C.warn : C.ok, contextExtra)
+    meter(w.ctx, percent, percent >= 85 ? C.bad : percent >= 70 ? C.warn : C.ok, contextExtra)
   const cacheRow = (percent: number) =>
-    meter('caché ', percent, percent >= 80 ? C.ok : percent >= 50 ? C.warn : C.bad, cacheExtra)
+    meter(w.cache, percent, percent >= 80 ? C.ok : percent >= 50 ? C.warn : C.bad, cacheExtra)
   const agentsRow = () => {
-    const text = agentCount === 1 ? '1 agente activo' : `${agentCount} agentes activos`
+    const text = w.agents(agentCount)
     return edge([T('► ', C.accent, { bold: true }), T(padTo(text, INNER - 2), C.text)])
   }
   const branchRow = (name: string) => {
-    const label = 'rama  '
+    const label = w.branch
     const count = changeCount === null ? ' ±?' : changeCount > 999 ? ' ±999+' : changeCount ? ` ±${changeCount}` : ''
     const width = INNER - label.length - count.length
     const text = wrap(name, width, 1).join('')
@@ -293,7 +294,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
       ...head,
       ...goalRows,
       ...progress,
-      ...planRows(steps, INNER - 2, room - head.length - progress.length - goalRows.length).flatMap(planRow),
+      ...planRows(steps, INNER - 2, room - head.length - progress.length - goalRows.length, w).flatMap(planRow),
     ]
   }
 
@@ -327,6 +328,7 @@ export async function renderPane($: EngineInterface, e: RenderInput<'Pane'>) {
     sinceTurnMs,
     sinceStartMs,
     agents: agentCount,
+    hello: w.hello,
   }
   const mood = clawdMood(clawdState)
   // Dormido se ve apagado.

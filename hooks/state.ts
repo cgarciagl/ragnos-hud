@@ -14,7 +14,7 @@ import {
   SECOND_MS,
   WAITING_AGENTS_MS,
 } from './config'
-import { hudOptions } from './options'
+import { hudOptions, words } from './options'
 import { clean, isFinished } from './plan'
 import { addSample, dur, limitLabel, resetOf, toSamples } from './usage'
 
@@ -298,8 +298,7 @@ export async function checkAlerts($: EngineInterface) {
   for (const l of await read($, limits)) {
     const resetsAt = resetOf(l)
     if (!(resetsAt > now) || l.percentUsed < ALERT_LIMIT_AT) continue
-    const name = limitLabel(l.kind).trim()
-    const text = `Límite ${name} al ${Math.round(l.percentUsed)} %: se reinicia en ${dur(resetsAt - now)}.`
+    const text = words().limitAlert(limitLabel(l.kind).trim(), Math.round(l.percentUsed), dur(resetsAt - now))
     alertOnce($, `limit:${l.kind}:${resetsAt}`, text)
   }
   const life = await read($, cacheLife)
@@ -308,7 +307,7 @@ export async function checkAlerts($: EngineInterface) {
   if (life.model && current && life.model !== current) return
   const left = life.at + life.ttlMs - now
   if (left > 0 && left <= ALERT_CACHE_MS) {
-    alertOnce($, `cache:${life.at}`, 'La caché caduca en menos de 1 min: si escribes ya, el siguiente mensaje la aprovecha.')
+    alertOnce($, `cache:${life.at}`, words().cacheAlert)
   }
 }
 

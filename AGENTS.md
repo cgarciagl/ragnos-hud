@@ -19,6 +19,7 @@ Si cambias la forma de un valor guardado (`Plan`, `Limit`…) en `types/index.d.
 - `register.tsx`: solo enlaza los eventos de Claude Code con las funciones de los demás archivos.
 - `state.ts`: los atoms y todo lo que los lee o cambia (consultas, temporizadores, turno, caché).
 - `render.tsx`: dibuja el panel a partir de `readHud`.
+- `text.ts`: los textos del panel en español e inglés (opción `lang`). Un texto nuevo va en los dos idiomas y cabe en el mismo ancho.
 - `config.ts`: medidas, tiempos, colores y símbolos. `plan-tool.ts`: la herramienta `plan` y `PLAN_PROMPT`.
 - `plan.ts` y `usage.ts`: funciones puras del plan, el texto y la proyección de uso.
 - `clawd.ts`: los fotogramas de Clawd, la mascota; funciones puras.
@@ -41,7 +42,7 @@ Claude Code impone dos reglas al repartir el código (si no, rechaza el módulo)
 - Comprueba que el módulo compila con todo lo que importa, por ejemplo con `pnpm dlx esbuild hooks/register.tsx --bundle --external:claude-code --loader:.tsx=tsx --jsx=preserve --format=esm > /dev/null`.
 - Cada línea del panel debe medir exactamente 30 columnas (`SIDEBAR_W`). Pasa por `clean` todo texto que venga de fuera y no uses emojis como símbolos.
 - `PLAN_PROMPT` y la descripción de la herramienta `plan` ocupan contexto en todas las sesiones: mantenlos breves.
-- Si cambias lo que muestra el panel o cómo se instala, actualiza el `README.md`.
+- Si cambias lo que muestra el panel o cómo se instala, actualiza el `README.md` y su versión en inglés, `README.en.md`.
 
 ## CI
 

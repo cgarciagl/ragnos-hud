@@ -787,6 +787,26 @@ test('con autoOpen desactivado, el panel solo se abre con /ragnos', { options: {
   expect(world.opens).toBe(1)
 })
 
+test('con lang en, el panel está en inglés', { options: { lang: 'en', clawd: false } }, async ($, on) => {
+  await start($, on, { percent: 40, hasRepo: true, branch: 'main', agents: ['running', 'running'] })
+  await startTurn($)
+  await publish($, 'Goal', [
+    ...Array.from({ length: 12 }, (_, i): [string, string] => [`Done ${i}`, 'done']),
+    ['Current', 'in_progress'],
+    ...Array.from({ length: 12 }, (_, i): [string, string] => [`Next ${i}`, 'pending']),
+  ])
+  const rows = await draw($, 30)
+  expect(has(rows, 'LIMITS')).toBe(true)
+  expect(has(rows, 'LÍMITES')).toBe(false)
+  expect(has(rows, ' done')).toBe(true)
+  expect(has(rows, ' more')).toBe(true)
+  const tall = await draw($, 60)
+  expect(has(tall, '2 active agents')).toBe(true)
+  expect(has(tall, 'git   main')).toBe(true)
+  const text = await $.command.run({ command: 'ragnos', args: '' } as never)
+  expect(JSON.stringify(text)).toContain('Ragnos HUD opened.')
+})
+
 test('por defecto, el panel se abre al empezar y usa la paleta neón', async ($, on) => {
   const { world } = await start($, on)
   expect(world.opens).toBe(1)

@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 import { PANE, SIDEBAR_W } from './config'
 import { addTask, replacePlan, updateTask } from './plan'
-import { hudOptions, setOptions } from './options'
+import { hudOptions, setOptions, words } from './options'
 import { PLAN_PROMPT, PLAN_SPEC, PLAN_TOOL } from './plan-tool'
 import { renderPane } from './render'
 import {
@@ -30,7 +30,7 @@ export const register: Register = (on, options) => {
     await startSession($)
     await loadSamples($)
     await $.tool.register(PLAN_SPEC)
-    await $.command.register({ name: 'ragnos', description: 'Abre el panel Ragnos HUD: límites de uso, plan y estado de la sesión' })
+    await $.command.register({ name: 'ragnos', description: words().command })
     if (hudOptions().autoOpen) void $.ui.open({ id: PANE, title: 'RAGNOS', columns: SIDEBAR_W })
     refreshAll($)
     startRefresh($)
@@ -62,7 +62,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'ragnos' }, async $ => {
     await $.ui.open({ id: PANE, title: 'RAGNOS', columns: SIDEBAR_W })
     refreshAll($)
-    return { text: 'Ragnos HUD abierto.' }
+    return { text: words().opened }
   })
 
   on('prompt.compose', async ($, e, next) => {

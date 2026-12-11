@@ -1,5 +1,7 @@
 # Ragnos HUD
 
+*[English](README.en.md)*
+
 Panel lateral para Claude Code, con estética cyberpunk y los colores del tema activo, que muestra cómo vas con tus límites de uso, en qué está trabajando Claude y el estado de la sesión.
 
 <p align="center"><img src="assets/panel.gif" alt="Ragnos HUD: límites, plan en curso, Clawd en pixel art caminando con un mini-Clawd mientras Claude trabaja y saltando entre confeti al terminar" width="264"></p>
@@ -113,9 +115,10 @@ La nueva versión se carga en la siguiente sesión, o al instante con `/reload-p
 | `clawd` | activada | Muestra a Clawd cuando sobra alto. Desactívala si prefieres el panel sin mascota. |
 | `palette` | `neon` | `neon` pinta el marco y los títulos con el color de acento del tema. `sobria` deja el marco en gris, los títulos en el color del texto y las barras en gris, y solo colorea los avisos (ámbar y rojo) y los cambios sin commit. |
 | `autoOpen` | activada | Abre el panel al empezar cada sesión. Si la desactivas, ábrelo con `/ragnos`. |
+| `lang` | `es` | Idioma del panel, del comando `/ragnos` y de los avisos: `es` (español) o `en` (inglés). |
 | `alerts` | desactivada | Muestra un aviso breve cuando un límite pasa del 90 % (uno por ventana) y cuando a la caché le queda un minuto o menos mientras no escribes (uno por cada vez que se renueva). Así te enteras aunque no mires el panel. |
 
-Cámbialas en `/config`, en las filas de Ragnos HUD (`ragnos-hud.clawd`, `ragnos-hud.palette`, `ragnos-hud.autoOpen` y `ragnos-hud.alerts`). El cambio se aplica sin reiniciar la sesión.
+Cámbialas en `/config`, en las filas de Ragnos HUD (`ragnos-hud.clawd`, `ragnos-hud.palette`, `ragnos-hud.autoOpen`, `ragnos-hud.lang` y `ragnos-hud.alerts`). El cambio se aplica sin reiniciar la sesión.
 
 <p align="center"><img src="assets/paletas.png" alt="Paleta neon a la izquierda y paleta sobria a la derecha" width="528"></p>
 

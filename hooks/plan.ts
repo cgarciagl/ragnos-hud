@@ -1,4 +1,6 @@
 import type { Plan, PlanSource, Step, StepStatus } from '../types'
+import { WORDS } from './text'
+import type { Words } from './text'
 
 const MAX_STEPS = 30
 const MAX_TEXT = 160
@@ -144,22 +146,17 @@ export type PlanRow =
   | { kind: 'step'; status: StepStatus; lines: string[] }
   | { kind: 'summary'; status: 'done' | 'pending' | 'mixed'; text: string }
 
-function summary(hidden: Step[], side: 'before' | 'after'): PlanRow[] {
+function summary(hidden: Step[], side: 'before' | 'after', w: Words): PlanRow[] {
   const n = hidden.length
   if (!n) return []
-  if (hidden.every(s => s.status === 'done')) {
-    return [{ kind: 'summary', status: 'done', text: n === 1 ? '1 hecho' : `${n} hechos` }]
-  }
-  if (hidden.every(s => s.status === 'pending')) {
-    return [{ kind: 'summary', status: 'pending', text: `${n} más` }]
-  }
-  const [one, many] = side === 'before' ? ['anterior', 'anteriores'] : ['siguiente', 'siguientes']
-  return [{ kind: 'summary', status: 'mixed', text: `${n} ${n === 1 ? one : many}` }]
+  if (hidden.every(s => s.status === 'done')) return [{ kind: 'summary', status: 'done', text: w.done(n) }]
+  if (hidden.every(s => s.status === 'pending')) return [{ kind: 'summary', status: 'pending', text: w.more(n) }]
+  return [{ kind: 'summary', status: 'mixed', text: side === 'before' ? w.earlier(n) : w.later(n) }]
 }
 
 // El paso actual (o el próximo pendiente) siempre se ve, completo si cabe. Alrededor se muestran
 // tantos pasos como quepan, primero los que siguen, y el resto se resume en una línea por lado.
-export function planRows(steps: Step[], width: number, maxRows: number): PlanRow[] {
+export function planRows(steps: Step[], width: number, maxRows: number, w: Words = WORDS.es): PlanRow[] {
   if (!steps.length) return []
   const last = steps.length - 1
   const active = steps.findIndex(s => s.status === 'in_progress')
@@ -193,5 +190,5 @@ export function planRows(steps: Step[], width: number, maxRows: number): PlanRow
     .map((s, i): PlanRow =>
       lo + i === focus ? focusRow : { kind: 'step', status: s.status, lines: wrap(s.text, width, 1) },
     )
-  return [...summary(steps.slice(0, lo), 'before'), ...shown, ...summary(steps.slice(hi + 1), 'after')]
+  return [...summary(steps.slice(0, lo), 'before', w), ...shown, ...summary(steps.slice(hi + 1), 'after', w)]
 }

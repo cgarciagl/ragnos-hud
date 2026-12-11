@@ -31,6 +31,8 @@ export type ClawdState = {
   sinceStartMs: number
   // Subagentes activos: le siguen como Clawds diminutos.
   agents?: number
+  // El saludo al empezar la sesión, en el idioma del panel.
+  hello?: string
 }
 
 export function clawdMood(s: ClawdState) {
@@ -228,7 +230,7 @@ function greet({ c, center, ground }: Ctx, s: ClawdState) {
     return
   }
   stamp(c, clawd('ahead', Math.floor(t / 200) % 2 ? 'wave1' : 'wave2', 0), center, ground)
-  say(c, 0, center / 2 + 10, 'hola!')
+  say(c, 0, center / 2 + 10, s.hello ?? 'hola!')
 }
 
 // Bota una pelota a su lado y la sigue con la mirada; después descansa como en reposo.
